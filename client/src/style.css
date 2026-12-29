@@ -477,3 +477,22 @@ body.modal-open .basemap-toast {
   .settings-pop { top: 128px; right: 52px; }
   .hud .legal-footer { font-size: 9px; letter-spacing: -0.02em; }
 }
+
+@media (max-height: 460px) {
+  .settings-pop {
+    top: 96px;
+    left: 8px;
+    right: auto;
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 3px;
+    min-width: 0;
+    padding: 4px;
+  }
+  .settings-pop button {
+    padding: 3px 6px;
+    font-size: 11px;
+    min-height: 24px;
+    line-height: 1.15;
+  }
+}

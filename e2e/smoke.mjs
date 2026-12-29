@@ -68,15 +68,33 @@ async function assertHomeLegal(page) {
 
 async function assertOsmInViewport(page) {
   const osm = page.getByTestId("osm-attr");
+  const nlsc = page.getByTestId("nlsc-attr");
   await osm.waitFor({ state: "visible" });
+  await nlsc.waitFor({ state: "visible" });
+  const osmHref = await osm.getAttribute("href");
+  const nlscHref = await nlsc.getAttribute("href");
+  if (osmHref !== "https://www.openstreetmap.org/copyright") {
+    throw new Error(`OSM attribution href is ${osmHref}`);
+  }
+  if (nlscHref !== "https://maps.nlsc.gov.tw/") {
+    throw new Error(`NLSC attribution href is ${nlscHref}`);
+  }
+  if (osmHref === nlscHref) throw new Error("NLSC and OSM attribution links must be distinct");
   const box = await osm.boundingBox();
+  const nlscBox = await nlsc.boundingBox();
   const viewport = page.viewportSize();
   if (!box || !viewport) throw new Error("missing OSM attribution box");
+  if (!nlscBox) throw new Error("missing NLSC attribution box");
   if (box.y + box.height > viewport.height + 0.5) {
     throw new Error(`OSM attribution clipped: bottom=${box.y + box.height} viewport=${viewport.height}`);
   }
+  if (nlscBox.y + nlscBox.height > viewport.height + 0.5) {
+    throw new Error(`NLSC attribution clipped: bottom=${nlscBox.y + nlscBox.height} viewport=${viewport.height}`);
+  }
   const pointer = await osm.evaluate((node) => getComputedStyle(node).pointerEvents);
   if (pointer === "none") throw new Error("OSM attribution is not clickable");
+  const nlscPointer = await nlsc.evaluate((node) => getComputedStyle(node).pointerEvents);
+  if (nlscPointer === "none") throw new Error("NLSC attribution is not clickable");
   const footer = page.getByTestId("legal-footer");
   const footerBox = await footer.boundingBox();
   if (!footerBox || !viewport) throw new Error("missing legal footer box");
@@ -342,6 +360,26 @@ async function assertRaceViewportColors(page, label) {
   if (stats.curb < 6) throw new Error(`${label}: missing curb/boundary pixels (${stats.curb})`);
   if (stats.glow < 6) throw new Error(`${label}: missing glowing centerline/boundary pixels (${stats.glow})`);
   return stats;
+}
+
+async function assertLandscapeSettingsClear(page) {
+  const pop = await page.getByTestId("settings-pop").boundingBox();
+  if (!pop) throw new Error("missing expanded settings-pop box in landscape");
+  const targets = [
+    ["minimap", await page.locator("#minimap").boundingBox()],
+    ["steer-bar", await page.getByTestId("steer-bar").boundingBox()],
+    ["touch", await page.locator(".touch.show").boundingBox()],
+    ["hud-top", await page.getByTestId("hud-top").boundingBox()],
+    ["camera-presets", await page.getByTestId("camera-presets").boundingBox()],
+    ["zoom-in", await page.getByTestId("zoom-in").boundingBox()],
+    ["zoom-out", await page.getByTestId("zoom-out").boundingBox()],
+  ];
+  for (const [name, box] of targets) {
+    if (!box) throw new Error(`missing ${name} box for landscape settings overlap check`);
+    if (rectsIntersect(pop, box)) {
+      throw new Error(`landscape settings-pop overlaps ${name}: pop=${JSON.stringify(pop)} ${name}=${JSON.stringify(box)}`);
+    }
+  }
 }
 
 async function assertHudZeroOverlap(page, label) {
@@ -641,6 +679,12 @@ async function main() {
     await mobile.waitForTimeout(400);
     await assertHudZeroOverlap(mobile, "offline-mobile-landscape");
     await assertOsmInViewport(mobile);
+    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-pop").waitFor({ state: "visible" });
+    await assertLandscapeSettingsClear(mobile);
+    await assertHudZeroOverlap(mobile, "offline-mobile-landscape-settings");
+    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-pop").waitFor({ state: "hidden" });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings-r1.png` });
     await mobile.getByTestId("settings-toggle").click();
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile-r2.png` });

@@ -89,20 +89,26 @@ function raceLegalFooter() {
   const footer = el("footer", { class: "legal-footer", "data-testid": "legal-footer" });
   const rating = el("span", { class: "rating", text: DISCLAIMERS.rating, "data-testid": "rating" });
   const sep1 = document.createTextNode("｜");
-  const maps = el("a", {
+  const basemapLabel = document.createTextNode("底圖：");
+  const nlsc = el("a", {
     href: DISCLAIMERS.nlscUrl,
     target: "_blank",
-    rel: "noreferrer",
+    rel: "noopener noreferrer",
+    "data-testid": "nlsc-attr",
+  });
+  nlsc.textContent = "內政部國土測繪中心（NLSC）";
+  const amp = document.createTextNode("＆ ");
+  const osm = el("a", {
+    href: DISCLAIMERS.osmCopyrightUrl,
+    target: "_blank",
+    rel: "noopener noreferrer",
     "data-testid": "osm-attr",
   });
-  maps.append(document.createTextNode("底圖："));
-  const nlsc = el("span", { "data-testid": "nlsc-attr" });
-  nlsc.textContent = "內政部國土測繪中心（NLSC）";
-  maps.append(nlsc, document.createTextNode(`＆ ${osmAttributionText()}`));
+  osm.textContent = osmAttributionText();
   const sep2 = document.createTextNode("｜");
   const more = el("button", { class: "race-legal-link", text: "免責・授權・下架", "data-testid": "open-race-legal" });
   more.addEventListener("click", () => openLicenses());
-  footer.append(rating, sep1, maps, sep2, more);
+  footer.append(rating, sep1, basemapLabel, nlsc, amp, osm, sep2, more);
   footer.dataset.basemapCopy = raceFooterBasemapText();
   return footer;
 }
@@ -223,6 +229,8 @@ let lastTs = 0;
 let raceStarted = false;
 let camera: FollowCameraState = createFollowCamera(createCar(track), track.origin);
 let cameraGesturesBound = false;
+let basemapToastTimer = 0;
+let lastRallyKey = "";
 
 function showCountdown(n: number) {
   const node = document.getElementById("countdown");
@@ -695,6 +703,7 @@ function beginRace(withCountdown: boolean) {
   stateSender.reset();
   camera = createFollowCamera(state.car, track.origin, state.cameraPreset);
   threeLayer?.clearRaceFx();
+  lastRallyKey = "";
   ui.replaceChildren(hud(), licensesModal());
   if (withCountdown) {
     state.countdown = 3;
@@ -751,12 +760,19 @@ function updateRallyCallout() {
   const here = closestOnTrack(track, state.car);
   const callout = computeRallyCallout(track, here.s, majorCorners);
   if (!callout || !callout.visible) {
-    node.classList.add("hidden");
-    node.style.opacity = "0";
+    if (lastRallyKey !== "hidden") {
+      node.classList.add("hidden");
+      node.style.opacity = "0";
+      lastRallyKey = "hidden";
+    }
     return;
   }
-  node.classList.remove("hidden");
+  const labelText = `${callout.label} ${callout.distanceM}m`;
+  const key = `visible|${callout.direction}|${callout.severity}|${labelText}`;
   node.style.opacity = String(Math.max(0.92, callout.opacity));
+  if (key === lastRallyKey) return;
+  lastRallyKey = key;
+  node.classList.remove("hidden");
   node.dataset.direction = callout.direction;
   node.dataset.severity = callout.severity;
   node.dataset.distance = String(callout.distanceM);
@@ -764,16 +780,20 @@ function updateRallyCallout() {
   const icon = el("span", { class: "turn-callout-icon" });
   icon.textContent = callout.icon;
   const label = el("span", { class: "turn-callout-label" });
-  label.textContent = `${callout.label} ${callout.distanceM}m`;
+  label.textContent = labelText;
   node.append(icon, label);
 }
 
 function showBasemapToast(text: string) {
   const node = document.getElementById("basemap-toast");
   if (!node) return;
+  if (basemapToastTimer) window.clearTimeout(basemapToastTimer);
   setText(node, text);
   node.classList.remove("hidden");
-  window.setTimeout(() => node.classList.add("hidden"), 3200);
+  basemapToastTimer = window.setTimeout(() => {
+    node.classList.add("hidden");
+    basemapToastTimer = 0;
+  }, 3200);
 }
 
 function followCamera(dt: number) {
