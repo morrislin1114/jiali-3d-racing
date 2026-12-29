@@ -1,0 +1,618 @@
+import "./style.css";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { CARS, carById, type CarId } from "./game/cars";
+import { toLngLat } from "./game/geo";
+import { createRecorder, loadGhost, sampleGhost, saveGhostIfBest, type GhostRecord } from "./game/ghost";
+import { nicknameWarning, sanitizeNickname } from "./game/nickname";
+import {
+  createCar,
+  resetCar,
+  speedKmh,
+  stepCar,
+  type CarState,
+} from "./game/physics";
+import { SnapshotBuffer } from "./game/interpolate";
+import {
+  buildTrack,
+  createLapState,
+  isShortcutAttempt,
+  updateLapState,
+  type LapState,
+} from "./game/track";
+import { createStateSender } from "./game/finishSend";
+import { GameAudio } from "./audio/sfx";
+import { InputController } from "./input/controls";
+import { applySky, createRaceMap } from "./map/createMap";
+import { LIGHTS, nextLight, type LightPreset } from "./map/lighting";
+import { ThreeRaceLayer } from "./map/threeLayer";
+import { MultiplayerClient, type LobbyPlayer } from "./net/client";
+import { el, setText } from "./ui/dom";
+import { DISCLAIMERS, osmAttributionText } from "./ui/legal";
+import { drawMinimap } from "./ui/minimap";
+
+const track = buildTrack();
+const audio = new GameAudio();
+const input = new InputController();
+const params = new URLSearchParams(location.search);
+const forceOffline = params.get("offline") === "1";
+
+type Mode = "home" | "lobby" | "race";
+
+const state = {
+  mode: "home" as Mode,
+  nickname: "玩家",
+  carId: "saltwind" as CarId,
+  light: "day" as LightPreset,
+  single: true,
+  racing: false,
+  countdown: 0,
+  car: createCar(track),
+  lap: createLapState() as LapState,
+  startedAt: 0,
+  lapStartedAt: 0,
+  lastLapMs: 0,
+  opponents: [] as Array<{ id: string; nickname: string; carId: CarId; pose: CarState; lap: number }>,
+  ghost: loadGhost() as GhostRecord | null,
+  recorder: createRecorder(),
+  finished: false,
+  usedFallback: forceOffline,
+};
+
+const app = document.querySelector<HTMLDivElement>("#app")!;
+const mapEl = el("div", { id: "map" });
+const ui = el("div", { id: "ui-root" });
+app.append(mapEl, ui);
+
+function raceLegalFooter() {
+  const footer = el("footer", { class: "legal-footer", "data-testid": "legal-footer" });
+  const rating = el("span", { class: "rating", text: DISCLAIMERS.rating, "data-testid": "rating" });
+  const sep1 = document.createTextNode("｜");
+  const osm = el("a", {
+    href: DISCLAIMERS.osmCopyrightUrl,
+    target: "_blank",
+    rel: "noreferrer",
+    "data-testid": "osm-attr",
+  });
+  osm.textContent = osmAttributionText();
+  const sep2 = document.createTextNode("｜");
+  const more = el("button", { class: "race-legal-link", text: "免責・授權・下架", "data-testid": "open-race-legal" });
+  more.addEventListener("click", () => document.getElementById("licenses-modal")?.classList.remove("hidden"));
+  footer.append(rating, sep1, osm, sep2, more);
+  return footer;
+}
+
+function legalFooter() {
+  const footer = el("footer", { class: "legal-footer", "data-testid": "legal-footer" });
+  const rating = el("div");
+  rating.append(el("span", { class: "rating", text: DISCLAIMERS.rating, "data-testid": "rating" }));
+  rating.append(document.createTextNode("虛構娛樂作品"));
+  const traffic = el("p", { text: DISCLAIMERS.traffic, "data-testid": "disclaimer-traffic" });
+  const unofficial = el("p", { text: DISCLAIMERS.unofficial, "data-testid": "disclaimer-unofficial" });
+  const license = el("p", { text: DISCLAIMERS.license, "data-testid": "disclaimer-license" });
+  const contact = el("p", { "data-testid": "disclaimer-contact" });
+  contact.append(document.createTextNode(`${DISCLAIMERS.contactLabel}：`));
+  const a = el("a", { href: DISCLAIMERS.contactUrl, target: "_blank", rel: "noreferrer" });
+  a.textContent = DISCLAIMERS.contactUrl;
+  contact.append(a);
+  const osm = el("p", { "data-testid": "osm-attr" });
+  const osmLink = el("a", {
+    href: "https://www.openstreetmap.org/copyright",
+    target: "_blank",
+    rel: "noreferrer",
+  });
+  osmLink.textContent = osmAttributionText();
+  osm.append(osmLink);
+  footer.append(rating, traffic, unofficial, license, contact, osm);
+  return footer;
+}
+
+function openLicenses() {
+  document.getElementById("licenses-modal")?.classList.remove("hidden");
+}
+
+function licensesModal() {
+  const modal = el("div", { class: "modal hidden", id: "licenses-modal" });
+  const card = el("div", { class: "card" });
+  card.append(el("h2", { text: "免責・授權・下架" }));
+  card.append(el("p", { text: DISCLAIMERS.traffic, "data-testid": "disclaimer-traffic" }));
+  card.append(el("p", { text: DISCLAIMERS.unofficial, "data-testid": "disclaimer-unofficial" }));
+  card.append(el("p", { text: DISCLAIMERS.license, "data-testid": "disclaimer-license" }));
+  const odbl = el("p");
+  odbl.append(document.createTextNode("ODbL 1.0："));
+  const odblLink = el("a", { href: DISCLAIMERS.odblUrl, target: "_blank", rel: "noreferrer" });
+  odblLink.textContent = DISCLAIMERS.odblUrl;
+  odbl.append(odblLink);
+  card.append(odbl);
+  card.append(el("p", { text: "線上向量圖磚由 OpenFreeMap 提供，資料來源為 OpenStreetMap contributors。" }));
+  card.append(el("p", { text: "MapLibre GL JS — BSD-3-Clause License" }));
+  card.append(
+    el("p", {
+      text: "Copyright (c) 2020-2026 MapLibre contributors. Redistribution and use in source and binary forms, with or without modification, are permitted provided that copyright notice and disclaimer are retained.",
+    }),
+  );
+  card.append(
+    el("p", {
+      text: "BSD-3-Clause non-endorsement: Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.",
+    }),
+  );
+  card.append(el("p", { text: "Three.js — MIT License" }));
+  card.append(
+    el("p", {
+      text: "Copyright © 2010-2026 three.js authors. Permission is hereby granted, free of charge, to any person obtaining a copy of this software to deal in the Software without restriction, including the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies.",
+    }),
+  );
+  const contact = el("p", { "data-testid": "disclaimer-contact" });
+  contact.append(document.createTextNode(`${DISCLAIMERS.contactLabel}：`));
+  const contactLink = el("a", { href: DISCLAIMERS.contactUrl, target: "_blank", rel: "noreferrer" });
+  contactLink.textContent = DISCLAIMERS.contactUrl;
+  contact.append(contactLink);
+  card.append(contact);
+  const close = el("button", { class: "primary", text: "關閉" });
+  close.addEventListener("click", () => modal.classList.add("hidden"));
+  card.append(close);
+  modal.append(card);
+  return modal;
+}
+
+const netStatus = el("div", { class: "warn", "data-testid": "net-status" });
+const snapshots = new SnapshotBuffer();
+const stateSender = createStateSender(50);
+const roster = new Map<string, LobbyPlayer>();
+let threeLayer: ThreeRaceLayer | null = null;
+let mapHandle: Awaited<ReturnType<typeof createRaceMap>> | null = null;
+let lastTs = 0;
+let raceStarted = false;
+
+function showCountdown(n: number) {
+  const node = document.getElementById("countdown");
+  if (!node) return;
+  node.classList.remove("hidden");
+  node.textContent = n > 0 ? String(n) : "GO";
+  if (n <= 0) setTimeout(() => node.classList.add("hidden"), 500);
+}
+
+function sendRaceState(now: number, finished: boolean) {
+  mp.sendState({
+    x: state.car.x,
+    y: state.car.y,
+    headingDeg: state.car.headingDeg,
+    speed: state.car.speed,
+    lap: state.lap.lap,
+    nextCheckpoint: state.lap.nextCheckpoint,
+    finished,
+    totalMs: Math.max(0, now - state.startedAt),
+  });
+}
+
+const mp = new MultiplayerClient({
+  onStatus: (text) => setText(netStatus, text),
+  onRoom: (room) => {
+    roster.clear();
+    for (const p of room.players) roster.set(p.id, p);
+    renderLobby(room);
+  },
+  onCountdown: (n) => {
+    state.countdown = n;
+    audio.countdown(n);
+    if (state.mode !== "race") {
+      state.single = false;
+      beginRace(false);
+      raceStarted = false;
+    }
+    showCountdown(n);
+  },
+  onRaceStart: () => {
+    if (state.mode !== "race") {
+      state.single = false;
+      beginRace(false);
+    }
+    raceStarted = true;
+    state.startedAt = performance.now();
+    state.lapStartedAt = state.startedAt;
+    showCountdown(0);
+  },
+  onSnapshot: (payload) => {
+    const receivedAt = Date.now();
+    for (const c of payload.cars) {
+      if (c.id === mp.playerId) continue;
+      snapshots.push({ ...c, t: receivedAt });
+    }
+    state.opponents = payload.cars
+      .filter((c) => c.id !== mp.playerId)
+      .map((c) => {
+        const known = roster.get(c.id);
+        const carId = (c.carId === "saltwind" || c.carId === "cane" || c.carId === "nightmarket"
+          ? c.carId
+          : known?.carId) as typeof state.carId | undefined;
+        return {
+          id: c.id,
+          nickname: c.nickname || known?.nickname || "玩家",
+          carId: carId ?? "cane",
+          pose: {
+            x: c.x,
+            y: c.y,
+            headingDeg: c.headingDeg,
+            speed: c.speed,
+            nitro: 0,
+            drifting: false,
+            boosting: false,
+          },
+          lap: c.lap,
+        };
+      });
+  },
+  onPodium: (rows) => showPodium(rows),
+  onError: (message) => setText(netStatus, message),
+});
+
+function currentNickname(): string | null {
+  const result = sanitizeNickname(state.nickname);
+  return result.ok ? result.value : null;
+}
+
+function renderHome() {
+  state.mode = "home";
+  ui.replaceChildren();
+  const home = el("div", { class: "home", "data-testid": "home" });
+  const inner = el("div", { class: "home-inner" });
+  inner.append(el("h1", { text: "台南佳里實景 3D 賽車" }));
+  inner.append(el("p", { class: "subtitle", text: "虛構街景巡航 · 單人幽靈車 · 2–4 人房間競速" }));
+
+  const ident = el("div", { class: "card" });
+  ident.append(el("label", { text: "臨時暱稱" }));
+  const nick = el("input", { type: "text", maxlength: "12", "data-testid": "nickname" }) as HTMLInputElement;
+  nick.value = state.nickname;
+  const warn = el("div", { class: "warn", text: nicknameWarning() });
+  const err = el("div", { class: "error", "data-testid": "nick-error" });
+  nick.addEventListener("input", () => {
+    state.nickname = nick.value;
+    const r = sanitizeNickname(nick.value);
+    setText(err, r.ok ? "" : r.reason);
+  });
+  ident.append(nick, warn, err);
+
+  const cars = el("div", { class: "cars" });
+  for (const car of CARS) {
+    const btn = el("button", { class: `car-btn${state.carId === car.id ? " active" : ""}`, "data-testid": `car-${car.id}` });
+    btn.append(el("b", { text: car.name }), el("div", { text: car.blurb }));
+    btn.addEventListener("click", () => {
+      state.carId = car.id;
+      renderHome();
+    });
+    cars.append(btn);
+  }
+  ident.append(el("p", { text: "選擇原創虛構賽車" }), cars);
+  inner.append(ident);
+
+  const modes = el("div", { class: "card" });
+  const sp = el("button", { class: "mode-btn", text: "單人計時賽 + 幽靈車", "data-testid": "start-single" });
+  sp.addEventListener("click", () => {
+    if (!currentNickname()) {
+      setText(err, "請先輸入有效暱稱");
+      return;
+    }
+    void startSingle();
+  });
+  const create = el("button", { class: "mode-btn", text: "建立多人房間", "data-testid": "create-room" });
+  create.addEventListener("click", () => {
+    const name = currentNickname();
+    if (!name) return setText(err, "請先輸入有效暱稱");
+    if (!mp.connected) return setText(netStatus, "多人伺服器離線（單人模式可玩）");
+    mp.create(name, state.carId);
+  });
+  const joinCode = el("input", { type: "text", maxlength: "4", placeholder: "房間代碼" }) as HTMLInputElement;
+  joinCode.value = (params.get("room") ?? "").toUpperCase();
+  const join = el("button", { class: "ghost", text: "加入房間" });
+  join.addEventListener("click", () => {
+    const name = currentNickname();
+    if (!name) return setText(err, "請先輸入有效暱稱");
+    if (!mp.connected) return setText(netStatus, "多人伺服器離線（單人模式可玩）");
+    mp.join(joinCode.value.trim().toUpperCase(), name, state.carId);
+  });
+  const about = el("button", { class: "ghost", text: "關於 / 授權", "data-testid": "open-licenses" });
+  about.addEventListener("click", () => openLicenses());
+  modes.append(el("div", { class: "row" }, [sp, create, joinCode, join, about]));
+  modes.append(netStatus);
+  inner.append(modes);
+  home.append(inner, legalFooter());
+  ui.append(home, licensesModal());
+}
+
+function renderLobby(room: { code: string; hostId: string; players: LobbyPlayer[]; you: string }) {
+  state.mode = "lobby";
+  ui.replaceChildren();
+  const lobby = el("div", { class: "lobby", "data-testid": "lobby" });
+  const inner = el("div", { class: "lobby-inner" });
+  inner.append(el("h1", { text: "等候房間" }));
+  const code = el("p", { "data-testid": "room-code" });
+  code.append(document.createTextNode("房間代碼："));
+  const strong = el("b");
+  strong.textContent = room.code;
+  code.append(strong);
+  inner.append(code);
+  const copy = el("button", { class: "primary", text: "一鍵複製邀請連結" });
+  copy.addEventListener("click", async () => {
+    const url = `${location.origin}${location.pathname}?room=${room.code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      copy.textContent = "已複製邀請連結";
+    } catch {
+      copy.textContent = url;
+    }
+  });
+  inner.append(copy);
+  const list = el("div", { class: "card" });
+  for (const p of room.players) {
+    const row = el("div");
+    row.textContent = `${p.nickname} · ${carById(p.carId).name}${p.host ? "（房主）" : ""}`;
+    list.append(row);
+  }
+  inner.append(list);
+  if (room.you === room.hostId) {
+    const start = el("button", { class: "primary", text: "開始比賽", "data-testid": "host-start" });
+    start.disabled = room.players.length < 2;
+    start.addEventListener("click", () => mp.start());
+    inner.append(start);
+  } else {
+    inner.append(el("p", { text: "等待房主開始…" }));
+  }
+  lobby.append(inner, legalFooter());
+  ui.append(lobby);
+}
+
+function hud() {
+  const root = el("div", { class: "hud", "data-testid": "hud" });
+  const top = el("div", { class: "hud-top" });
+  const speed = el("div", { class: "stat" });
+  speed.append(el("span", { text: "速度 km/h" }), el("b", { id: "hud-speed", text: "0" }));
+  const lap = el("div", { class: "stat" });
+  lap.append(el("span", { text: "圈數" }), el("b", { id: "hud-lap", text: "1/2" }));
+  const pos = el("div", { class: "stat" });
+  pos.append(el("span", { text: "位置" }), el("b", { id: "hud-pos", text: "1" }));
+  const time = el("div", { class: "stat" });
+  time.append(el("span", { text: "時間" }), el("b", { id: "hud-time", text: "0.00" }));
+  const nitro = el("div", { class: "stat" });
+  nitro.append(el("span", { text: "氮氣" }));
+  const bar = el("div", { class: "nitro" });
+  bar.append(el("span", { id: "hud-nitro" }));
+  nitro.append(bar);
+  const mute = el("button", { id: "mute-btn", text: "靜音" });
+  mute.addEventListener("click", () => {
+    audio.setMuted(!audio.muted);
+    mute.textContent = audio.muted ? "取消靜音" : "靜音";
+  });
+  top.append(speed, lap, pos, time, nitro, mute);
+  const tools = el("div", { class: "race-tools" });
+  const lightBtn = el("button", { id: "light-btn", text: LIGHTS[state.light].label });
+  lightBtn.addEventListener("click", () => {
+    state.light = nextLight(state.light);
+    lightBtn.textContent = LIGHTS[state.light].label;
+    threeLayer?.applyLight(state.light);
+    if (mapHandle) applySky(mapHandle.map, LIGHTS[state.light].sky);
+  });
+  const auto = el("button", { id: "auto-btn", text: input.autoAccel ? "自動加速：開" : "自動加速：關" });
+  auto.addEventListener("click", () => {
+    input.autoAccel = !input.autoAccel;
+    auto.textContent = input.autoAccel ? "自動加速：開" : "自動加速：關";
+  });
+  tools.append(lightBtn, auto);
+  const canvas = el("canvas", { class: "minimap", id: "minimap", width: "132", height: "132" }) as HTMLCanvasElement;
+  const touch = el("div", { class: `touch${input.isTouch ? " show" : ""}`, id: "touch" });
+  const left = el("div", { class: "cluster" });
+  left.append(
+    el("button", { "data-touch": "left", text: "左" }),
+    el("button", { "data-touch": "right", text: "右" }),
+  );
+  const right = el("div", { class: "cluster" });
+  right.append(
+    el("button", { "data-touch": "drift", text: "漂移" }),
+    el("button", { "data-touch": "nitro", text: "氮氣" }),
+    el("button", { "data-touch": "brake", text: "煞車" }),
+  );
+  touch.append(left, right);
+  const count = el("div", { class: "countdown hidden", id: "countdown" });
+  const banner = el("div", { class: "banner hidden", id: "banner" });
+  root.append(top, tools, canvas, touch, count, banner, raceLegalFooter(), licensesModal());
+  input.bindTouch(touch);
+  return root;
+}
+
+function showPodium(rows: Array<{ nickname: string; totalMs: number; place: number }>) {
+  const banner = document.getElementById("banner");
+  if (!banner) return;
+  banner.classList.remove("hidden");
+  banner.replaceChildren();
+  banner.append(el("b", { text: "完賽 podium" }));
+  for (const r of rows) {
+    const line = el("div");
+    line.textContent = `${r.place}. ${r.nickname}  ${(r.totalMs / 1000).toFixed(2)}s`;
+    banner.append(line);
+  }
+  const again = el("button", { class: "primary", text: "再來一局" });
+  again.addEventListener("click", () => {
+    if (state.single) void startSingle();
+    else mp.playAgain();
+  });
+  banner.append(again);
+}
+
+async function ensureMap() {
+  if (mapHandle) return;
+  mapHandle = await createRaceMap(mapEl, forceOffline);
+  state.usedFallback = mapHandle.usedFallback;
+  threeLayer = new ThreeRaceLayer(track);
+  mapHandle.map.addLayer(threeLayer.layer);
+  applySky(mapHandle.map, LIGHTS.day.sky);
+}
+
+async function startSingle() {
+  await audio.unlock();
+  await ensureMap();
+  state.single = true;
+  beginRace(true);
+}
+
+function beginRace(withCountdown: boolean) {
+  state.mode = "race";
+  state.car = createCar(track);
+  state.lap = createLapState();
+  state.finished = false;
+  state.recorder = createRecorder();
+  state.ghost = loadGhost();
+  raceStarted = false;
+  state.startedAt = performance.now();
+  state.lapStartedAt = state.startedAt;
+  stateSender.reset();
+  ui.replaceChildren(hud());
+  if (withCountdown) {
+    state.countdown = 3;
+    const tick = () => {
+      const node = document.getElementById("countdown");
+      if (!node) return;
+      node.classList.remove("hidden");
+      node.textContent = state.countdown > 0 ? String(state.countdown) : "GO";
+      audio.countdown(state.countdown);
+      if (state.countdown <= 0) {
+        raceStarted = true;
+        state.startedAt = performance.now();
+        state.lapStartedAt = state.startedAt;
+        setTimeout(() => node.classList.add("hidden"), 500);
+        return;
+      }
+      state.countdown -= 1;
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
+}
+
+function updateHud(now: number) {
+  const speed = document.getElementById("hud-speed");
+  const lap = document.getElementById("hud-lap");
+  const pos = document.getElementById("hud-pos");
+  const time = document.getElementById("hud-time");
+  const nitro = document.getElementById("hud-nitro");
+  if (speed) setText(speed, String(Math.round(speedKmh(state.car))));
+  if (lap) setText(lap, `${Math.min(state.lap.lap, track.laps)}/${track.laps}`);
+  if (time) setText(time, ((now - state.startedAt) / 1000).toFixed(2));
+  if (nitro) nitro.style.width = `${Math.round(state.car.nitro * 100)}%`;
+  const ranking = 1 + state.opponents.filter((o) => o.lap > state.lap.lap).length;
+  if (pos) setText(pos, String(ranking));
+  const canvas = document.getElementById("minimap") as HTMLCanvasElement | null;
+  if (canvas) {
+    const actors: Array<{ x: number; y: number; color: string; ghost?: boolean }> = [
+      { x: state.car.x, y: state.car.y, color: "#ffe066" },
+      ...state.opponents.map((o) => ({ x: o.pose.x, y: o.pose.y, color: "#7bdff2" })),
+    ];
+    if (state.single && state.ghost) {
+      const g = sampleGhost(state.ghost, now - state.startedAt);
+      if (g) actors.push({ x: g.x, y: g.y, color: "#ffffff", ghost: true });
+    }
+    drawMinimap(canvas, track, actors);
+  }
+}
+
+function followCamera() {
+  if (!mapHandle) return;
+  const ll = toLngLat(track.origin, state.car);
+  const back = 0.00028;
+  const rad = (state.car.headingDeg * Math.PI) / 180;
+  mapHandle.map.jumpTo({
+    center: [ll.lng - Math.sin(rad) * back, ll.lat - Math.cos(rad) * back],
+    bearing: state.car.headingDeg,
+    pitch: 64,
+    zoom: 17.7,
+  });
+}
+
+function loop(ts: number) {
+  requestAnimationFrame(loop);
+  if (state.mode !== "race" || !threeLayer) {
+    lastTs = ts;
+    return;
+  }
+  const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016);
+  lastTs = ts;
+  if (input.consumeReset()) state.car = resetCar(track, state.car);
+  if (raceStarted && !state.finished) {
+    const controls = input.read();
+    const prevLap = state.lap.lap;
+    state.car = stepCar(track, state.car, controls, dt);
+    if (!isShortcutAttempt(track, state.lap, state.car)) {
+      state.lap = updateLapState(track, state.lap, state.car);
+    }
+    const t = ts - state.startedAt;
+    state.recorder.push(t, state.car.x, state.car.y, state.car.headingDeg);
+    if (state.lap.lap !== prevLap) {
+      state.lastLapMs = ts - state.lapStartedAt;
+      state.lapStartedAt = ts;
+      audio.lap();
+    }
+    if (state.car.drifting) audio.drift();
+    if (state.car.boosting) audio.nitro();
+    if (state.lap.finished) {
+      state.finished = true;
+      audio.finish();
+      const totalMs = ts - state.startedAt;
+      const rec = state.recorder.finish(state.lastLapMs || totalMs, totalMs);
+      if (state.single) saveGhostIfBest(rec);
+      showPodium([{ nickname: currentNickname() ?? "玩家", totalMs, place: 1 }]);
+    }
+    if (!state.single && stateSender.shouldSend(ts, state.lap.finished)) {
+      sendRaceState(ts, state.lap.finished);
+    }
+  } else if (!state.single && state.finished && stateSender.shouldSend(ts, true)) {
+    sendRaceState(ts, true);
+  }
+  const poses: Array<{
+    id: string;
+    carId: CarId;
+    x: number;
+    y: number;
+    headingDeg: number;
+    ghost?: boolean;
+    boosting?: boolean;
+  }> = [
+    {
+      id: "me",
+      carId: state.carId,
+      x: state.car.x,
+      y: state.car.y,
+      headingDeg: state.car.headingDeg,
+      boosting: state.car.boosting,
+    },
+  ];
+  const renderTime = Date.now() - 100;
+  for (const o of state.opponents) {
+    const sample = snapshots.sample(o.id, renderTime) ?? o.pose;
+    poses.push({
+      id: o.id,
+      carId: o.carId,
+      x: sample.x,
+      y: sample.y,
+      headingDeg: sample.headingDeg,
+    });
+  }
+  if (state.single && state.ghost && raceStarted) {
+    const g = sampleGhost(state.ghost, ts - state.startedAt);
+    if (g) poses.push({ id: "ghost", carId: state.carId, x: g.x, y: g.y, headingDeg: g.headingDeg, ghost: true });
+  }
+  threeLayer.syncCars(poses);
+  threeLayer.setActiveCheckpoint(state.lap.nextCheckpoint);
+  audio.setEngine(state.car.speed, state.car.boosting, raceStarted && !state.finished);
+  followCamera();
+  updateHud(ts);
+}
+
+async function boot() {
+  renderHome();
+  mp.connect();
+  try {
+    await ensureMap();
+  } catch {
+    state.usedFallback = true;
+  }
+  requestAnimationFrame(loop);
+}
+
+void boot();
