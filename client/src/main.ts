@@ -24,6 +24,7 @@ import {
 import { SnapshotBuffer } from "./game/interpolate";
 import {
   buildTrack,
+  closestOnTrack,
   createLapState,
   isShortcutAttempt,
   updateLapState,
@@ -33,15 +34,24 @@ import { createStateSender } from "./game/finishSend";
 import { GameAudio } from "./audio/sfx";
 import { bindCameraGestures } from "./input/cameraInput";
 import { InputController } from "./input/controls";
+import { computeRallyCallout, detectMajorCorners } from "./game/turnGuidance";
 import { applySky, createRaceMap } from "./map/createMap";
+import { basemapToggleLabel } from "./map/basemapManager";
 import { LIGHTS, nextLight, type LightPreset } from "./map/lighting";
 import { ThreeRaceLayer } from "./map/threeLayer";
 import { MultiplayerClient, type LobbyPlayer } from "./net/client";
 import { el, setText } from "./ui/dom";
-import { DISCLAIMERS, osmAttributionText, STREETVIEW_LINK_TEXT, STREETVIEW_URL } from "./ui/legal";
+import {
+  DISCLAIMERS,
+  osmAttributionText,
+  raceFooterBasemapText,
+  STREETVIEW_LINK_TEXT,
+  STREETVIEW_URL,
+} from "./ui/legal";
 import { drawMinimap } from "./ui/minimap";
 
 const track = buildTrack();
+const majorCorners = detectMajorCorners(track);
 const audio = new GameAudio();
 const input = new InputController();
 const params = new URLSearchParams(location.search);
@@ -79,17 +89,21 @@ function raceLegalFooter() {
   const footer = el("footer", { class: "legal-footer", "data-testid": "legal-footer" });
   const rating = el("span", { class: "rating", text: DISCLAIMERS.rating, "data-testid": "rating" });
   const sep1 = document.createTextNode("｜");
-  const osm = el("a", {
-    href: DISCLAIMERS.osmCopyrightUrl,
+  const maps = el("a", {
+    href: DISCLAIMERS.nlscUrl,
     target: "_blank",
     rel: "noreferrer",
     "data-testid": "osm-attr",
   });
-  osm.textContent = osmAttributionText();
+  maps.append(document.createTextNode("底圖："));
+  const nlsc = el("span", { "data-testid": "nlsc-attr" });
+  nlsc.textContent = "內政部國土測繪中心（NLSC）";
+  maps.append(nlsc, document.createTextNode(`＆ ${osmAttributionText()}`));
   const sep2 = document.createTextNode("｜");
   const more = el("button", { class: "race-legal-link", text: "免責・授權・下架", "data-testid": "open-race-legal" });
   more.addEventListener("click", () => openLicenses());
-  footer.append(rating, sep1, osm, sep2, more);
+  footer.append(rating, sep1, maps, sep2, more);
+  footer.dataset.basemapCopy = raceFooterBasemapText();
   return footer;
 }
 
@@ -114,7 +128,11 @@ function legalFooter() {
   });
   osmLink.textContent = osmAttributionText();
   osm.append(osmLink);
-  footer.append(rating, traffic, unofficial, license, contact, osm);
+  const nlsc = el("p", { "data-testid": "nlsc-attr" });
+  const nlscLink = el("a", { href: DISCLAIMERS.nlscUrl, target: "_blank", rel: "noreferrer" });
+  nlscLink.textContent = DISCLAIMERS.nlscSource;
+  nlsc.append(nlscLink);
+  footer.append(rating, traffic, unofficial, license, nlsc, contact, osm);
   return footer;
 }
 
@@ -146,6 +164,9 @@ function licensesModal() {
   card.append(el("p", { text: DISCLAIMERS.traffic, "data-testid": "disclaimer-traffic" }));
   card.append(el("p", { text: DISCLAIMERS.unofficial, "data-testid": "disclaimer-unofficial" }));
   card.append(el("p", { text: DISCLAIMERS.license, "data-testid": "disclaimer-license" }));
+  card.append(el("p", { text: DISCLAIMERS.nlscSource, "data-testid": "disclaimer-nlsc-source" }));
+  card.append(el("p", { text: DISCLAIMERS.nlscUnofficial, "data-testid": "disclaimer-nlsc-unofficial" }));
+  card.append(el("p", { text: DISCLAIMERS.nlscStreaming, "data-testid": "disclaimer-nlsc-stream" }));
   const odbl = el("p");
   odbl.append(document.createTextNode("ODbL 1.0："));
   const odblLink = el("a", { href: DISCLAIMERS.odblUrl, target: "_blank", rel: "noreferrer" });
@@ -478,7 +499,19 @@ function hud() {
     "data-testid": "steer-mode",
     text: input.steerMode === "slide" ? "滑動方向盤" : "加大左右按鍵",
   });
-  settingsPop.append(lightBtn, auto, align);
+  const basemapBtn = el("button", {
+    id: "basemap-btn",
+    "data-testid": "basemap-toggle",
+    text: mapHandle ? basemapToggleLabel(mapHandle.getBasemapState()) : "底圖：航照實景",
+  });
+  basemapBtn.addEventListener("click", () => {
+    if (!mapHandle) return;
+    const next = mapHandle.toggleBasemap();
+    basemapBtn.textContent = basemapToggleLabel(next);
+    const hud = document.querySelector<HTMLElement>("[data-testid='hud']");
+    if (hud) hud.dataset.basemap = next.current;
+  });
+  settingsPop.append(lightBtn, auto, align, basemapBtn);
   if (input.isTouch) settingsPop.append(modeBtn);
 
   const setSettingsOpen = (open: boolean) => {
@@ -572,10 +605,13 @@ function hud() {
 
   const count = el("div", { class: "countdown hidden", id: "countdown" });
   const banner = el("div", { class: "banner hidden", id: "banner" });
+  const rally = el("div", { class: "rally-callout hidden", id: "rally-callout", "data-testid": "rally-callout" });
+  const toast = el("div", { class: "basemap-toast hidden", id: "basemap-toast", "data-testid": "basemap-toast" });
   root.dataset.cameraPreset = camera.presetId;
   root.dataset.zoom = camera.zoom.toFixed(2);
   root.dataset.pitch = camera.pitch.toFixed(1);
-  root.append(stack, settingsPop, tools, canvas, touch, steerBar, count, banner, raceLegalFooter());
+  root.dataset.basemap = mapHandle?.getBasemapState().current ?? (forceOffline ? "offline" : "nlsc");
+  root.append(stack, settingsPop, tools, canvas, touch, steerBar, count, banner, rally, toast, raceLegalFooter());
   input.bindTouch(touch);
   input.bindAnalog(steerBar);
   return root;
@@ -619,6 +655,13 @@ async function ensureMap() {
   threeLayer = new ThreeRaceLayer(track);
   mapHandle.map.addLayer(threeLayer.layer);
   applySky(mapHandle.map, state.light);
+  mapHandle.onBasemapChange((next, toastText) => {
+    const hud = document.querySelector<HTMLElement>("[data-testid='hud']");
+    if (hud) hud.dataset.basemap = next.current;
+    const btn = document.querySelector<HTMLButtonElement>("[data-testid='basemap-toggle']");
+    if (btn) btn.textContent = basemapToggleLabel(next);
+    if (toastText) showBasemapToast(toastText);
+  });
   if (!cameraGesturesBound) {
     bindCameraGestures(
       mapEl,
@@ -699,6 +742,35 @@ function updateHud(now: number) {
     }
     drawMinimap(canvas, track, actors);
   }
+  updateRallyCallout();
+}
+
+function updateRallyCallout() {
+  const node = document.getElementById("rally-callout");
+  if (!node) return;
+  const here = closestOnTrack(track, state.car);
+  const callout = computeRallyCallout(track, here.s, majorCorners);
+  if (!callout || !callout.visible) {
+    node.classList.add("hidden");
+    node.style.opacity = "0";
+    return;
+  }
+  node.classList.remove("hidden");
+  node.style.opacity = String(callout.opacity);
+  node.style.borderColor = callout.color;
+  node.style.color = callout.color;
+  node.dataset.direction = callout.direction;
+  node.dataset.severity = callout.severity;
+  node.dataset.distance = String(callout.distanceM);
+  setText(node, callout.text);
+}
+
+function showBasemapToast(text: string) {
+  const node = document.getElementById("basemap-toast");
+  if (!node) return;
+  setText(node, text);
+  node.classList.remove("hidden");
+  window.setTimeout(() => node.classList.add("hidden"), 3200);
 }
 
 function followCamera(dt: number) {
@@ -791,6 +863,7 @@ function loop(ts: number) {
   }
   threeLayer.syncCars(poses);
   threeLayer.setActiveCheckpoint(state.lap.nextCheckpoint);
+  threeLayer.updateGuidance(ts);
   audio.setEngine(state.car.speed, state.car.boosting, raceStarted && !state.finished);
   followCamera(dt);
   updateHud(ts);

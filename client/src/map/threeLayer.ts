@@ -166,6 +166,10 @@ export class ThreeRaceLayer {
     this.street?.applyLampGlow(look.lampGlow);
   }
 
+  updateGuidance(timeMs: number) {
+    this.street?.updateGuidance(timeMs);
+  }
+
   syncCars(
     poses: Array<{
       id: string;
@@ -275,6 +279,7 @@ export class ThreeRaceLayer {
       .multiply(rotationX);
     this.camera.projectionMatrix = m.multiply(l);
     clearSceneFog(this.scene);
+    this.street?.updateGuidance(performance.now());
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
     this.renderer.resetState();

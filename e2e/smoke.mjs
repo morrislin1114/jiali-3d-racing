@@ -38,10 +38,13 @@ async function onlineStyleReachable() {
   }
 }
 
-function collectErrors(page, bucket) {
+function collectErrors(page, bucket, { ignoreNlsc = false } = {}) {
   page.on("pageerror", (err) => bucket.push(`pageerror: ${err.message}`));
   page.on("console", (msg) => {
-    if (msg.type() === "error") bucket.push(`console: ${msg.text()}`);
+    if (msg.type() !== "error") return;
+    const text = msg.text();
+    if (ignoreNlsc && /nlsc|wmts\.nlsc|Failed to fetch|AJAXError|status of 500|net::ERR/i.test(text)) return;
+    bucket.push(`console: ${text}`);
   });
 }
 
@@ -55,6 +58,7 @@ async function assertHomeLegal(page) {
     "https://github.com/morrislin1114/jiali-3d-racing/issues",
     "普遍級（0+）",
     "© OpenStreetMap contributors",
+    "內政部國土測繪中心",
   ];
   for (const text of required) {
     const loc = page.getByText(text, { exact: false }).first();
@@ -85,9 +89,26 @@ async function assertOsmInViewport(page) {
   if (!footerText.includes("普遍級（0+）") || !footerText.includes("免責・授權・下架")) {
     throw new Error(`race legal footer missing required copy: ${footerText}`);
   }
+  if (!footerText.includes("內政部國土測繪中心")) {
+    throw new Error(`race legal footer missing NLSC attribution: ${footerText}`);
+  }
   const whiteSpace = await footer.evaluate((node) => getComputedStyle(node).whiteSpace);
   if (whiteSpace !== "nowrap") throw new Error("race legal footer is not single-line");
+  const clipped = await footer.evaluate((node) => node.scrollWidth > node.clientWidth + 1);
+  if (clipped) throw new Error("race legal footer text is clipped");
   await page.getByTestId("open-race-legal").click({ trial: true });
+}
+
+async function assertLegalModalNlsc(page) {
+  await page.getByTestId("open-race-legal").click();
+  const modal = page.locator("#licenses-modal");
+  await modal.waitFor({ state: "visible" });
+  const text = await modal.innerText();
+  for (const needle of ["內政部國土測繪中心", "PHOTO2", "非內政部國土測繪中心官方出品", "不經本作品伺服器代理"]) {
+    if (!text.includes(needle)) throw new Error(`legal modal missing: ${needle}`);
+  }
+  await modal.getByRole("button", { name: "關閉" }).click();
+  await modal.waitFor({ state: "hidden" });
 }
 
 async function assertLobbyButtonsClear(page) {
@@ -179,7 +200,7 @@ async function assertSettingsClearOfZoom(page) {
     throw new Error(`settings-pop overlaps zoom-out: pop=${JSON.stringify(popBox)} zoomOut=${JSON.stringify(zoomOut)}`);
   }
 
-  const settingIds = ["light-cycle", "auto-accel", "auto-align"];
+  const settingIds = ["light-cycle", "auto-accel", "auto-align", "basemap-toggle"];
   const steerMode = page.getByTestId("steer-mode");
   if (await steerMode.count()) settingIds.push("steer-mode");
 
@@ -220,6 +241,7 @@ async function assertSettingsPopover(page) {
   await page.getByTestId("light-cycle").waitFor({ state: "visible" });
   await page.getByTestId("auto-accel").waitFor({ state: "visible" });
   await page.getByTestId("auto-align").waitFor({ state: "visible" });
+  await page.getByTestId("basemap-toggle").waitFor({ state: "visible" });
   await assertSettingsClearOfZoom(page);
   await toggle.click();
   await pop.waitFor({ state: "hidden" });
@@ -260,6 +282,8 @@ function classifyRacePixels(pixels, width, height) {
   let yellow = 0;
   let green = 0;
   let car = 0;
+  let curb = 0;
+  let glow = 0;
   const buckets = new Set();
   for (let y = y0; y < y1; y += 2) {
     for (let x = x0; x < x1; x += 2) {
@@ -279,6 +303,13 @@ function classifyRacePixels(pixels, width, height) {
       const teal = g > 70 && b > 70 && r < 110 && g > r + 24 && Math.abs(g - b) < 60;
       const cream = r > 190 && g > 180 && b > 150 && Math.abs(r - g) < 40;
       if (teal || cream) car += 1;
+      const redCurb = r > 170 && g < 90 && b < 90 && r > g + 70;
+      const whiteCurb = r > 210 && g > 200 && b > 190 && Math.abs(r - g) < 28;
+      if (redCurb || whiteCurb) curb += 1;
+      const cyan = b > 150 && g > 140 && r < 120 && b > r + 40;
+      const amber = r > 190 && g > 130 && b < 90 && r > b + 80;
+      const sharp = r > 190 && g < 90 && b < 70;
+      if (cyan || amber || sharp) glow += 1;
     }
   }
   return {
@@ -288,6 +319,8 @@ function classifyRacePixels(pixels, width, height) {
     yellow,
     green,
     car,
+    curb,
+    glow,
     uniqueBuckets: buckets.size,
   };
 }
@@ -306,6 +339,82 @@ async function assertRaceViewportColors(page, label) {
   if (stats.yellow < 8) throw new Error(`${label}: missing yellow lane-line pixels (${stats.yellow})`);
   if (stats.green < 12) throw new Error(`${label}: missing green tree pixels (${stats.green})`);
   if (stats.car < 8) throw new Error(`${label}: missing player-car color pixels (${stats.car})`);
+  if (stats.curb < 6) throw new Error(`${label}: missing curb/boundary pixels (${stats.curb})`);
+  if (stats.glow < 6) throw new Error(`${label}: missing glowing centerline/boundary pixels (${stats.glow})`);
+  return stats;
+}
+
+async function assertHudZeroOverlap(page, label) {
+  const ids = [
+    ["hud-top", await page.getByTestId("hud-top").boundingBox()],
+    ["camera-presets", await page.getByTestId("camera-presets").boundingBox()],
+    ["zoom-in", await page.getByTestId("zoom-in").boundingBox()],
+    ["zoom-out", await page.getByTestId("zoom-out").boundingBox()],
+    ["minimap", await page.locator("#minimap").boundingBox()],
+    ["legal-footer", await page.getByTestId("legal-footer").boundingBox()],
+    ["reset-track", await page.getByTestId("reset-track").boundingBox()],
+  ];
+  const rally = page.getByTestId("rally-callout");
+  if (await rally.isVisible()) ids.push(["rally-callout", await rally.boundingBox()]);
+  const settings = page.getByTestId("settings-pop");
+  if (await settings.isVisible()) ids.push(["settings-pop", await settings.boundingBox()]);
+  const steer = page.getByTestId("steer-bar");
+  if ((await steer.count()) && (await steer.isVisible())) ids.push(["steer-bar", await steer.boundingBox()]);
+  const touch = page.locator(".touch.show");
+  if (await touch.count()) ids.push(["touch", await touch.boundingBox()]);
+
+  const boxes = ids.filter(([, box]) => box);
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const [aName, a] = boxes[i];
+      const [bName, b] = boxes[j];
+      if (aName.startsWith("zoom") && bName.startsWith("zoom")) continue;
+      if ((aName === "hud-top" && bName === "camera-presets") || (bName === "hud-top" && aName === "camera-presets")) {
+        continue;
+      }
+      if (rectsIntersect(a, b)) {
+        throw new Error(`${label}: ${aName} overlaps ${bName}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+      }
+    }
+  }
+}
+
+async function driveUntilRally(page) {
+  await page.keyboard.down("ArrowUp");
+  for (let i = 0; i < 50; i++) {
+    const rally = page.getByTestId("rally-callout");
+    if (await rally.isVisible()) {
+      await page.keyboard.up("ArrowUp");
+      return true;
+    }
+    await page.waitForTimeout(400);
+  }
+  await page.keyboard.up("ArrowUp");
+  return page.getByTestId("rally-callout").isVisible();
+}
+
+async function assertBasemapToggle(page) {
+  const hud = page.getByTestId("hud");
+  await page.getByTestId("settings-toggle").click();
+  await page.getByTestId("settings-pop").waitFor({ state: "visible" });
+  const btn = page.getByTestId("basemap-toggle");
+  const before = (await btn.innerText()).trim();
+  if (!before.includes("底圖：")) throw new Error(`unexpected basemap label: ${before}`);
+  await btn.click();
+  const after = (await btn.innerText()).trim();
+  if (after === before && (await hud.getAttribute("data-basemap")) !== "offline") {
+    throw new Error(`basemap toggle did not change: ${before}`);
+  }
+  await page.getByTestId("settings-toggle").click();
+  await page.getByTestId("settings-pop").waitFor({ state: "hidden" });
+}
+
+async function assertNotBlankScreen(page, label) {
+  const png = await page.screenshot({ type: "png" });
+  const decoded = await decodeScreenshotPixels(page, png);
+  const stats = classifyRacePixels(decoded.pixels, decoded.width, decoded.height);
+  if (stats.paleBlueRatio > 0.92) throw new Error(`${label}: blank pale screen`);
+  if (stats.uniqueBuckets < 10) throw new Error(`${label}: blank/white screen (${stats.uniqueBuckets} buckets)`);
   return stats;
 }
 
@@ -357,15 +466,80 @@ async function runOnlineProbe(browser) {
   collectErrors(page, errors);
   await page.goto(ONLINE, { waitUntil: "load" });
   await page.getByTestId("home").waitFor();
+    await startSingle(page);
+    await page.locator("#map canvas").first().waitFor({ state: "visible" });
+    await page.waitForTimeout(1800);
+    const onlineBasemap = await page.getByTestId("hud").getAttribute("data-basemap");
+    if (onlineBasemap !== "nlsc") {
+      throw new Error(`expected default NLSC aerial basemap, got ${onlineBasemap}`);
+    }
+    await driveUntilRally(page);
+    await assertRaceViewportColors(page, "online");
+    await assertCamBarBelowHud(page);
+    await assertOsmInViewport(page);
+    await assertHudZeroOverlap(page, "online-desktop");
+    await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-desktop.png` });
+    if (errors.length) throw new Error(`online errors:\n${errors.join("\n")}`);
+    await page.close();
+    console.log("online style pixel probe ok");
+}
+
+async function runNlscFallbackProbe(browser) {
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  collectErrors(page, errors, { ignoreNlsc: true });
+  await page.route("**://wmts.nlsc.gov.tw/**", (route) => route.fulfill({ status: 500, body: "nlsc-fail" }));
+  await page.goto(ONLINE, { waitUntil: "load" });
+  await page.getByTestId("home").waitFor();
   await startSingle(page);
-  await page.locator("#map canvas").first().waitFor({ state: "visible" });
-  await page.waitForTimeout(1200);
-  await assertRaceViewportColors(page, "online");
-  await assertCamBarBelowHud(page);
+  await page.waitForTimeout(4600);
+  const hud = page.getByTestId("hud");
+  const basemap = await hud.getAttribute("data-basemap");
+  if (basemap === "nlsc") {
+    throw new Error("NLSC failure did not fall back from aerial basemap");
+  }
+  await assertNotBlankScreen(page, "nlsc-fallback");
   await assertOsmInViewport(page);
-  if (errors.length) throw new Error(`online errors:\n${errors.join("\n")}`);
+  if (errors.length) throw new Error(`nlsc fallback errors:\n${errors.join("\n")}`);
   await page.close();
-  console.log("online style pixel probe ok");
+  console.log("nlsc fallback probe ok");
+}
+
+async function runBasemapToggleProbe(browser) {
+  const reachable = await onlineStyleReachable();
+  if (!reachable) {
+    console.log("online style unreachable; skipping basemap toggle probe");
+    return;
+  }
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  collectErrors(page, errors, { ignoreNlsc: true });
+  await page.goto(ONLINE, { waitUntil: "load" });
+  await page.getByTestId("home").waitFor();
+  await startSingle(page);
+  await page.waitForTimeout(1600);
+  await driveUntilRally(page);
+  await assertHudZeroOverlap(page, "online-mobile");
+  await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile.png` });
+  await page.getByTestId("settings-toggle").click();
+  await page.getByTestId("settings-pop").waitFor({ state: "visible" });
+  const aerialLabel = (await page.getByTestId("basemap-toggle").innerText()).trim();
+  const mobileBasemap = await page.getByTestId("hud").getAttribute("data-basemap");
+  if (mobileBasemap === "nlsc" && !aerialLabel.includes("航照實景")) {
+    throw new Error(`expected 底圖：航照實景, got ${aerialLabel}`);
+  }
+  if (!aerialLabel.includes("底圖：")) {
+    throw new Error(`missing basemap toggle label: ${aerialLabel}`);
+  }
+  await assertSettingsClearOfZoom(page);
+  await assertHudZeroOverlap(page, "online-mobile-settings");
+  await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile-settings.png` });
+  await page.getByTestId("settings-toggle").click();
+  await assertBasemapToggle(page);
+  await assertHudZeroOverlap(page, "online-mobile-toggle");
+  if (errors.length) throw new Error(`basemap toggle errors:\n${errors.join("\n")}`);
+  await page.close();
+  console.log("basemap toggle probe ok");
 }
 
 async function main() {
@@ -399,6 +573,8 @@ async function main() {
     });
 
     await runOnlineProbe(browser);
+    await runNlscFallbackProbe(browser);
+    await runBasemapToggleProbe(browser);
 
     const desktopErrors = [];
     const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -414,10 +590,13 @@ async function main() {
     await assertCamBarBelowHud(desktop);
     await assertSettingsPopover(desktop);
     await assertOsmInViewport(desktop);
+    await assertLegalModalNlsc(desktop);
     await desktop.keyboard.down("ArrowUp");
     await desktop.waitForTimeout(1800);
     await desktop.keyboard.up("ArrowUp");
+    await driveUntilRally(desktop);
     await assertRaceViewportColors(desktop, "offline-desktop");
+    await assertHudZeroOverlap(desktop, "offline-desktop");
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-desktop.png` });
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-desktop-r2.png` });
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-desktop.png` });
@@ -442,14 +621,23 @@ async function main() {
     await assertCamBarBelowHud(mobile);
     await assertSettingsPopover(mobile);
     await assertOsmInViewport(mobile);
+    await assertLegalModalNlsc(mobile);
     await assertMobileModalClear(mobile);
+    await driveUntilRally(mobile);
     await mobile.waitForTimeout(800);
     await assertRaceViewportColors(mobile, "offline-mobile");
+    await assertHudZeroOverlap(mobile, "offline-mobile");
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile.png` });
     await mobile.getByTestId("settings-toggle").click();
     await mobile.getByTestId("settings-pop").waitFor({ state: "visible" });
     await assertSettingsClearOfZoom(mobile);
+    await assertHudZeroOverlap(mobile, "offline-mobile-settings");
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings.png` });
+    await mobile.getByTestId("settings-toggle").click();
+    await mobile.setViewportSize({ width: 844, height: 390 });
+    await mobile.waitForTimeout(400);
+    await assertHudZeroOverlap(mobile, "offline-mobile-landscape");
+    await assertOsmInViewport(mobile);
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings-r1.png` });
     await mobile.getByTestId("settings-toggle").click();
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile-r2.png` });

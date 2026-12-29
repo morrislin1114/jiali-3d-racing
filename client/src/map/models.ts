@@ -190,36 +190,60 @@ export function createSugarWarehouse(): THREE.Group {
 
 export function createStartArch(): THREE.Group {
   const g = new THREE.Group();
-  const postMat = mat(0xf4f1de);
-  const left = new THREE.Mesh(new THREE.BoxGeometry(0.9, 10, 0.9), postMat);
+  const glow = mat(0x7af7ff, { emissive: 0x3df0ff, emissiveIntensity: 1.15, roughness: 0.22, metalness: 0.35 });
+  const left = new THREE.Mesh(new THREE.BoxGeometry(1.15, 11.2, 1.15), glow);
   const right = left.clone();
-  left.position.set(-8, 5, 0);
-  right.position.set(8, 5, 0);
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(17, 1.0, 1.0), mat(0x1f8a8a));
-  beam.position.y = 10;
-  const banner = new THREE.Mesh(
-    new THREE.BoxGeometry(10, 1.6, 0.3),
-    mat(0xf2c14e, { emissive: 0x553300, emissiveIntensity: 0.55 }),
+  left.position.set(-8.2, 5.6, 0);
+  right.position.set(8.2, 5.6, 0);
+  const beam = new THREE.Mesh(
+    new THREE.BoxGeometry(18.2, 1.35, 1.2),
+    mat(0x102028, { emissive: 0x1ad4ff, emissiveIntensity: 0.85 }),
   );
-  banner.position.y = 8.6;
-  g.add(left, right, beam, banner);
+  beam.position.y = 11.1;
+  const banner = new THREE.Mesh(
+    new THREE.BoxGeometry(12.4, 2.1, 0.28),
+    mat(0xfff4c2, { emissive: 0xffc14a, emissiveIntensity: 1.25 }),
+  );
+  banner.position.y = 9.15;
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(12.4, 0.28, 0.32),
+    mat(0xff2a2a, { emissive: 0xff2a2a, emissiveIntensity: 0.9 }),
+  );
+  stripe.position.y = 8.05;
+  const lampL = new THREE.PointLight(0x7af7ff, 2.2, 28);
+  lampL.position.set(-8.2, 10.4, 0);
+  const lampR = lampL.clone();
+  lampR.position.x = 8.2;
+  g.add(left, right, beam, banner, stripe, lampL, lampR);
   return g;
 }
 
 export function createCheckpointPillar(active: boolean): THREE.Group {
   const g = new THREE.Group();
-  const color = active ? 0x39ffb0 : 0x4d6b88;
-  const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.38, 6.5, 8),
-    mat(color, { emissive: color, emissiveIntensity: active ? 0.85 : 0.15 }),
+  const color = active ? 0x39ffb0 : 0x5ad7ff;
+  const pillarMat = mat(color, {
+    emissive: color,
+    emissiveIntensity: active ? 1.15 : 0.42,
+    transparent: true,
+    opacity: 0.82,
+  });
+  const left = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 7.2, 10), pillarMat);
+  const right = left.clone();
+  left.position.set(-7.4, 3.6, 0);
+  right.position.set(7.4, 3.6, 0);
+  const beam = new THREE.Mesh(
+    new THREE.BoxGeometry(15.4, 0.42, 0.42),
+    mat(0xffffff, { emissive: color, emissiveIntensity: active ? 1.2 : 0.5, transparent: true, opacity: 0.78 }),
   );
-  pole.position.y = 3.25;
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.55, 10, 10),
-    mat(0xffffff, { emissive: color, emissiveIntensity: active ? 1.1 : 0.2 }),
+  beam.position.y = 7.15;
+  const capL = new THREE.Mesh(
+    new THREE.SphereGeometry(0.48, 10, 10),
+    mat(0xffffff, { emissive: color, emissiveIntensity: active ? 1.3 : 0.55 }),
   );
-  cap.position.y = 6.7;
-  g.add(pole, cap);
+  capL.position.set(-7.4, 7.35, 0);
+  const capR = capL.clone();
+  capR.position.x = 7.4;
+  g.add(left, right, beam, capL, capR);
   return g;
 }
 

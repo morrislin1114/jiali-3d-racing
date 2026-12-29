@@ -20,6 +20,8 @@ describe("zero Three.js scene fog", () => {
       "map/streetscape.ts",
       "map/webglSafe.ts",
       "map/createMap.ts",
+      "map/trackGuidance.ts",
+      "map/basemapManager.ts",
     ];
     for (const file of files) {
       const src = readSrc(file);
@@ -33,6 +35,10 @@ describe("zero Three.js scene fog", () => {
     expect(readSrc("map/models.ts")).toMatch(/fog:\s*false/);
     expect(readSrc("map/streetscape.ts")).toMatch(/fog:\s*false/);
     expect(readSrc("map/streetscape.ts")).toMatch(/configureCanvasTexture/);
+    expect(readSrc("map/trackGuidance.ts")).toMatch(/fog:\s*false/);
+    expect(readSrc("map/trackGuidance.ts")).toMatch(/configureCanvasTexture/);
+    expect(readSrc("map/trackGuidance.ts")).toMatch(/canvas\.width = 256/);
+    expect(readSrc("map/trackGuidance.ts")).toMatch(/canvas\.height = 256/);
   });
 
   it("clears fog on a live Three.js scene and disables material fog", () => {
@@ -55,5 +61,8 @@ describe("zero Three.js scene fog", () => {
     const facade = readSrc("map/facades.ts");
     expect(facade).toMatch(/canvas\.width = 256/);
     expect(facade).toMatch(/canvas\.height = 256/);
+    const boards = readSrc("map/trackGuidance.ts");
+    expect(boards).toMatch(/canvas\.width = 256/);
+    expect(boards).toMatch(/canvas\.height = 256/);
   });
 });

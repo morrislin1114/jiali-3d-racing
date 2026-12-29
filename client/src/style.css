@@ -121,10 +121,46 @@ input[type="text"] {
   padding: 0 8px;
   pointer-events: auto;
 }
+.rally-callout {
+  position: absolute;
+  top: 118px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 168px;
+  max-width: min(280px, calc(100% - 120px));
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 2px solid #00e5ff;
+  background: #081018ee;
+  color: #00e5ff;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-align: center;
+  pointer-events: none;
+  z-index: 13;
+  text-shadow: 0 2px 10px #000;
+}
+.basemap-toast {
+  position: absolute;
+  top: 168px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(360px, calc(100% - 24px));
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: #081018e6;
+  color: #f4f1de;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 12;
+}
 .hud .legal-footer p { margin: 0; display: inline; }
-.hud-top, .hud-bottom, .minimap, .touch, .race-tools, .banner, .hud .legal-footer, .settings-pop, .hud-actions {
+.hud-top, .hud-bottom, .minimap, .touch, .race-tools, .banner, .hud .legal-footer, .settings-pop, .hud-actions, .rally-callout, .basemap-toast {
   pointer-events: auto;
 }
+.rally-callout, .basemap-toast { pointer-events: none; }
 .hud-stack {
   position: absolute;
   top: 8px;
@@ -320,7 +356,9 @@ body.modal-open .race-tools,
 body.modal-open .cam-bar,
 body.modal-open .zoom-btns,
 body.modal-open .settings-pop,
-body.modal-open .hud-actions {
+body.modal-open .hud-actions,
+body.modal-open .rally-callout,
+body.modal-open .basemap-toast {
   visibility: hidden;
   pointer-events: none;
 }
@@ -384,15 +422,40 @@ body.modal-open .hud-actions {
   .icon-btn { min-width: 36px; padding: 4px 6px; font-size: 15px; }
   #settings-btn { font-size: 0; }
   #settings-btn::before { content: "⚙️"; font-size: 16px; }
-  .settings-pop { top: 96px; right: 52px; min-width: 156px; }
+  .settings-pop { top: 150px; right: 52px; min-width: 156px; }
+  .rally-callout { top: 104px; font-size: 18px; min-width: 148px; padding: 6px 10px; }
+  .basemap-toast { top: 150px; font-size: 12px; }
   .minimap { width: 88px; height: 88px; bottom: 168px; right: 6px; }
   .race-tools { bottom: 168px; left: 6px; max-width: calc(100% - 110px); }
   .legal-footer { font-size: 11px; }
-  .hud .legal-footer { height: 32px; max-height: 32px; font-size: 10px; }
+  .hud .legal-footer {
+    height: 32px;
+    max-height: 32px;
+    font-size: 7px;
+    letter-spacing: -0.04em;
+    padding: 0 2px;
+  }
+  .hud .legal-footer .rating {
+    padding: 0 2px;
+    margin-right: 1px;
+    font-size: 7px;
+  }
   .touch { bottom: 36px; padding: 4px 6px; }
   .touch button { width: 54px; height: 54px; font-size: 13px; }
   .cam-bar { max-width: calc(100% - 56px); gap: 4px; }
   .cam-bar button { padding: 6px 8px; font-size: 12px; }
   .zoom-btns button { width: 36px; height: 36px; font-size: 18px; }
   .steer-bar { bottom: 100px; height: 46px; left: 8px; right: 8px; }
+}
+
+@media (max-height: 500px) {
+  .hud-stack { top: 4px; left: 6px; right: 6px; gap: 4px; }
+  .minimap { width: 72px; height: 72px; bottom: 164px; right: 6px; }
+  .race-tools { bottom: 164px; left: 6px; max-width: calc(100% - 96px); }
+  .steer-bar { left: 8px; right: 88px; bottom: 118px; height: 40px; }
+  .touch { bottom: 34px; }
+  .rally-callout { top: 86px; font-size: 16px; min-width: 140px; padding: 5px 10px; }
+  .basemap-toast { top: 128px; }
+  .settings-pop { top: 128px; right: 52px; }
+  .hud .legal-footer { font-size: 9px; letter-spacing: -0.02em; }
 }

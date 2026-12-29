@@ -33,4 +33,4 @@ npm test
 2. Render：New → Blueprint，選此 repo 的 `render.yaml`，部署 `server/`。
 3. 在 GitHub repo Variables 設定 `VITE_WS_URL=wss://<your-render-service>.onrender.com`，再重新部署 Pages。
 
-圖資 © OpenStreetMap contributors，ODbL 1.0。
+圖資 © OpenStreetMap contributors，ODbL 1.0。線上預設底圖為內政部國土測繪中心正射影像（NLSC WMTS PHOTO2），由瀏覽器即時串流載入。本作品非內政部國土測繪中心官方出品或授權合作。
