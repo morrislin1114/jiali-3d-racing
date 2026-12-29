@@ -22,6 +22,7 @@ describe("zero Three.js scene fog", () => {
       "map/createMap.ts",
       "map/trackGuidance.ts",
       "map/basemapManager.ts",
+      "map/lightWalls.ts",
     ];
     for (const file of files) {
       const src = readSrc(file);

@@ -1,10 +1,17 @@
 import * as THREE from "three";
 import type { TrackNode, TrackRuntime } from "../game/track";
 import {
+  curvatureColor,
   detectMajorCorners,
   upcomingCurvature,
   type MajorCorner,
 } from "../game/turnGuidance";
+import {
+  buildLightWallSegments,
+  closedLoopCenter,
+  wallSegmentIsSafe,
+  type WallPoint,
+} from "./lightWalls";
 import { configureCanvasTexture } from "./webglSafe";
 
 function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}) {
@@ -31,60 +38,56 @@ function hexColor(css: string): number {
   return Number.parseInt(css.slice(1), 16);
 }
 
-function addWallRibbon(scene: THREE.Scene, track: TrackRuntime, side: number, color: number) {
+function addWallRibbon(
+  scene: THREE.Scene,
+  segmentsIn: Array<[WallPoint, WallPoint]>,
+  center: TrackNode[],
+  color: number,
+) {
+  const segments = segmentsIn.filter(([a, b]) => wallSegmentIsSafe(a, b, center));
   const positions: number[] = [];
   const indices: number[] = [];
-  const nodes = track.nodes;
-  const half = track.widthM / 2 + 0.55;
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i];
-    const p = lateral(n, side * half);
-    positions.push(p.x, 0.12, -p.y, p.x, 1.55, -p.y);
-    if (i < nodes.length - 1) {
-      const a = i * 2;
-      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
+  for (const [a, b] of segments) {
+    const i = positions.length / 3;
+    positions.push(a.x, 0.12, -a.y, a.x, 1.55, -a.y, b.x, 0.12, -b.y, b.x, 1.55, -b.y);
+    indices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
   }
+  if (!positions.length) return;
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(
-    geo,
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.34,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      fog: false,
-    }),
+  scene.add(
+    new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        fog: false,
+      }),
+    ),
   );
-  scene.add(mesh);
 
   const railPos: number[] = [];
   const railIdx: number[] = [];
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i];
-    const inner = lateral(n, side * (half - 0.08));
-    const outer = lateral(n, side * (half + 0.08));
-    railPos.push(inner.x, 1.55, -inner.y, outer.x, 1.55, -outer.y);
-    if (i < nodes.length - 1) {
-      const a = i * 2;
-      railIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
+  for (const [a, b] of segments) {
+    const i = railPos.length / 3;
+    railPos.push(a.x, 1.55, -a.y, b.x, 1.55, -b.y);
+    railIdx.push(i, i + 1);
   }
   const railGeo = new THREE.BufferGeometry();
   railGeo.setAttribute("position", new THREE.Float32BufferAttribute(railPos, 3));
   railGeo.setIndex(railIdx);
   scene.add(
-    new THREE.Mesh(
+    new THREE.LineSegments(
       railGeo,
-      new THREE.MeshBasicMaterial({
+      new THREE.LineBasicMaterial({
         color: 0x9ef6ff,
         transparent: true,
-        opacity: 0.82,
-        side: THREE.DoubleSide,
+        opacity: 0.95,
         fog: false,
       }),
     ),
@@ -225,55 +228,63 @@ export type GuidanceHandle = {
 
 export function buildTrackGuidance(scene: THREE.Scene, track: TrackRuntime): GuidanceHandle {
   addRacingCurbs(scene, track);
-  addWallRibbon(scene, track, 1, 0x3df0ff);
-  addWallRibbon(scene, track, -1, 0x3df0ff);
+  const walls = buildLightWallSegments(track);
+  const center = closedLoopCenter(track);
+  addWallRibbon(scene, walls.left, center, 0x3df0ff);
+  addWallRibbon(scene, walls.right, center, 0x3df0ff);
   addCurvatureCenterline(scene, track);
 
   const corners = detectMajorCorners(track);
   placeTurnBoards(scene, track, corners);
 
-  const chevrons: Array<{ mesh: THREE.Mesh; s: number }> = [];
+  const chevrons: Array<{ mesh: THREE.Mesh; s: number; material: THREE.MeshBasicMaterial }> = [];
   const shape = new THREE.Shape();
-  shape.moveTo(0, 1.15);
-  shape.lineTo(0.85, -0.55);
-  shape.lineTo(0.28, -0.55);
-  shape.lineTo(0, 0.15);
-  shape.lineTo(-0.28, -0.55);
-  shape.lineTo(-0.85, -0.55);
-  shape.closePath();
+  const addChevron = (y0: number) => {
+    shape.moveTo(0, y0 + 0.72);
+    shape.lineTo(0.62, y0 - 0.28);
+    shape.lineTo(0.28, y0 - 0.28);
+    shape.lineTo(0, y0 + 0.18);
+    shape.lineTo(-0.28, y0 - 0.28);
+    shape.lineTo(-0.62, y0 - 0.28);
+    shape.closePath();
+  };
+  addChevron(0.85);
+  addChevron(0.15);
+  addChevron(-0.55);
   const geo = new THREE.ShapeGeometry(shape);
-  const material = new THREE.MeshBasicMaterial({
-    color: 0xfff4c2,
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
-    fog: false,
-    depthWrite: false,
-  });
-  const spacing = 11;
+  const spacing = 12;
   for (let s = 6; s < track.lengthM - 4; s += spacing) {
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x00e5ff,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      fog: false,
+      depthWrite: false,
+    });
     const mesh = new THREE.Mesh(geo, material);
-    mesh.rotation.x = -Math.PI / 2;
-    chevrons.push({ mesh, s });
+    chevrons.push({ mesh, s, material });
     scene.add(mesh);
   }
 
-  const placeChevron = (mesh: THREE.Mesh, s: number) => {
+  const placeChevron = (mesh: THREE.Mesh, material: THREE.MeshBasicMaterial, s: number) => {
     const wrapped = ((s % track.lengthM) + track.lengthM) % track.lengthM;
     const node = track.nodes.reduce(
       (best, n) => (Math.abs(n.s - wrapped) < Math.abs(best.s - wrapped) ? n : best),
       track.nodes[0],
     );
-    mesh.position.set(node.x, 0.19, -node.y);
-    mesh.rotation.z = (-node.headingDeg * Math.PI) / 180;
+    const band = upcomingCurvature(track, node.s, 36);
+    material.color.set(curvatureColor(band));
+    mesh.position.set(node.x, 0.2, -node.y);
+    mesh.rotation.set(-Math.PI / 2, 0, (-node.headingDeg * Math.PI) / 180);
   };
-  for (const c of chevrons) placeChevron(c.mesh, c.s);
+  for (const c of chevrons) placeChevron(c.mesh, c.material, c.s);
 
   return {
     corners,
     update(timeMs: number) {
       const flow = (timeMs / 1000) * 9.5;
-      for (const c of chevrons) placeChevron(c.mesh, c.s + flow);
+      for (const c of chevrons) placeChevron(c.mesh, c.material, c.s + flow);
     },
   };
 }

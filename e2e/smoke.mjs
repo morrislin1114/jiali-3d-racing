@@ -479,6 +479,7 @@ async function runOnlineProbe(browser) {
     await assertOsmInViewport(page);
     await assertHudZeroOverlap(page, "online-desktop");
     await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-desktop.png` });
+    await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-desktop-v2.png` });
     if (errors.length) throw new Error(`online errors:\n${errors.join("\n")}`);
     await page.close();
     console.log("online style pixel probe ok");
@@ -521,6 +522,7 @@ async function runBasemapToggleProbe(browser) {
   await driveUntilRally(page);
   await assertHudZeroOverlap(page, "online-mobile");
   await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile.png` });
+  await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile-v2.png` });
   await page.getByTestId("settings-toggle").click();
   await page.getByTestId("settings-pop").waitFor({ state: "visible" });
   const aerialLabel = (await page.getByTestId("basemap-toggle").innerText()).trim();
@@ -534,6 +536,7 @@ async function runBasemapToggleProbe(browser) {
   await assertSettingsClearOfZoom(page);
   await assertHudZeroOverlap(page, "online-mobile-settings");
   await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile-settings.png` });
+  await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile-settings-v2.png` });
   await page.getByTestId("settings-toggle").click();
   await assertBasemapToggle(page);
   await assertHudZeroOverlap(page, "online-mobile-toggle");

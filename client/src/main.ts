@@ -605,7 +605,7 @@ function hud() {
 
   const count = el("div", { class: "countdown hidden", id: "countdown" });
   const banner = el("div", { class: "banner hidden", id: "banner" });
-  const rally = el("div", { class: "rally-callout hidden", id: "rally-callout", "data-testid": "rally-callout" });
+  const rally = el("div", { class: "rally-callout turn-callout hidden", id: "rally-callout", "data-testid": "rally-callout" });
   const toast = el("div", { class: "basemap-toast hidden", id: "basemap-toast", "data-testid": "basemap-toast" });
   root.dataset.cameraPreset = camera.presetId;
   root.dataset.zoom = camera.zoom.toFixed(2);
@@ -756,13 +756,16 @@ function updateRallyCallout() {
     return;
   }
   node.classList.remove("hidden");
-  node.style.opacity = String(callout.opacity);
-  node.style.borderColor = callout.color;
-  node.style.color = callout.color;
+  node.style.opacity = String(Math.max(0.92, callout.opacity));
   node.dataset.direction = callout.direction;
   node.dataset.severity = callout.severity;
   node.dataset.distance = String(callout.distanceM);
-  setText(node, callout.text);
+  node.replaceChildren();
+  const icon = el("span", { class: "turn-callout-icon" });
+  icon.textContent = callout.icon;
+  const label = el("span", { class: "turn-callout-label" });
+  label.textContent = `${callout.label} ${callout.distanceM}m`;
+  node.append(icon, label);
 }
 
 function showBasemapToast(text: string) {
