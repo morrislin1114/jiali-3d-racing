@@ -161,6 +161,55 @@ async function assertCameraAndZoom(page) {
   await page.getByTestId("cam-street").click();
 }
 
+function rectsIntersect(a, b) {
+  return !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+}
+
+async function assertSettingsClearOfZoom(page) {
+  const pop = page.getByTestId("settings-pop");
+  await pop.waitFor({ state: "visible" });
+  const popBox = await pop.boundingBox();
+  const zoomIn = await page.getByTestId("zoom-in").boundingBox();
+  const zoomOut = await page.getByTestId("zoom-out").boundingBox();
+  if (!popBox || !zoomIn || !zoomOut) throw new Error("missing settings or zoom bounding boxes");
+  if (rectsIntersect(popBox, zoomIn)) {
+    throw new Error(`settings-pop overlaps zoom-in: pop=${JSON.stringify(popBox)} zoomIn=${JSON.stringify(zoomIn)}`);
+  }
+  if (rectsIntersect(popBox, zoomOut)) {
+    throw new Error(`settings-pop overlaps zoom-out: pop=${JSON.stringify(popBox)} zoomOut=${JSON.stringify(zoomOut)}`);
+  }
+
+  const settingIds = ["light-cycle", "auto-accel", "auto-align"];
+  const steerMode = page.getByTestId("steer-mode");
+  if (await steerMode.count()) settingIds.push("steer-mode");
+
+  for (const id of settingIds) {
+    const btn = page.getByTestId(id);
+    await btn.waitFor({ state: "visible" });
+    const box = await btn.boundingBox();
+    if (!box) throw new Error(`missing box for ${id}`);
+    const probes = [
+      { name: "center", x: box.x + box.width / 2, y: box.y + box.height / 2 },
+      { name: "right", x: box.x + box.width - 4, y: box.y + box.height / 2 },
+    ];
+    for (const probe of probes) {
+      const hit = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        const button = el?.closest("button");
+        return {
+          testid: button?.getAttribute("data-testid") ?? el?.getAttribute("data-testid") ?? null,
+          tag: button?.tagName ?? el?.tagName ?? null,
+        };
+      }, probe);
+      if (hit.testid !== id) {
+        throw new Error(
+          `${id} ${probe.name} hit ${hit.testid ?? hit.tag ?? "nothing"} at (${probe.x.toFixed(1)}, ${probe.y.toFixed(1)})`,
+        );
+      }
+    }
+  }
+}
+
 async function assertSettingsPopover(page) {
   const toggle = page.getByTestId("settings-toggle");
   const pop = page.getByTestId("settings-pop");
@@ -171,10 +220,12 @@ async function assertSettingsPopover(page) {
   await page.getByTestId("light-cycle").waitFor({ state: "visible" });
   await page.getByTestId("auto-accel").waitFor({ state: "visible" });
   await page.getByTestId("auto-align").waitFor({ state: "visible" });
+  await assertSettingsClearOfZoom(page);
   await toggle.click();
   await pop.waitFor({ state: "hidden" });
   await toggle.click();
   await pop.waitFor({ state: "visible" });
+  await assertSettingsClearOfZoom(page);
   const viewport = page.viewportSize();
   if (!viewport) throw new Error("missing viewport for outside click");
   await page.mouse.click(Math.round(viewport.width / 2), Math.round(viewport.height / 2));
@@ -397,7 +448,9 @@ async function main() {
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile.png` });
     await mobile.getByTestId("settings-toggle").click();
     await mobile.getByTestId("settings-pop").waitFor({ state: "visible" });
+    await assertSettingsClearOfZoom(mobile);
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings.png` });
+    await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings-r1.png` });
     await mobile.getByTestId("settings-toggle").click();
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile-r2.png` });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile.png` });

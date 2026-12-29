@@ -160,7 +160,7 @@ input[type="text"] {
 .settings-pop {
   position: absolute;
   top: 112px;
-  right: 8px;
+  right: 58px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -169,7 +169,7 @@ input[type="text"] {
   background: var(--panel);
   border: 1px solid #ffffff22;
   border-radius: 12px;
-  z-index: 13;
+  z-index: 20;
 }
 .settings-pop button {
   background: #183044;
@@ -384,7 +384,7 @@ body.modal-open .hud-actions {
   .icon-btn { min-width: 36px; padding: 4px 6px; font-size: 15px; }
   #settings-btn { font-size: 0; }
   #settings-btn::before { content: "⚙️"; font-size: 16px; }
-  .settings-pop { top: 96px; right: 6px; min-width: 156px; }
+  .settings-pop { top: 96px; right: 52px; min-width: 156px; }
   .minimap { width: 88px; height: 88px; bottom: 168px; right: 6px; }
   .race-tools { bottom: 168px; left: 6px; max-width: calc(100% - 110px); }
   .legal-footer { font-size: 11px; }
