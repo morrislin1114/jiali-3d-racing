@@ -11,7 +11,6 @@ import { LIGHTS, type LightPreset } from "./lighting";
 import {
   createBarrier,
   createCheckpointPillar,
-  createGuideArrow,
   createRaceCar,
   createStartArch,
   createSugarWarehouse,
@@ -106,10 +105,6 @@ export class ThreeRaceLayer {
 
     for (let i = 4; i < this.track.nodes.length - 2; i += 8) {
       const n = this.track.nodes[i];
-      const arrow = createGuideArrow();
-      arrow.position.set(n.x, 0.08, -n.y);
-      arrow.rotation.z = (-n.headingDeg * Math.PI) / 180;
-      this.scene.add(arrow);
       const left = createBarrier();
       const right = createBarrier();
       const rad = (n.headingDeg * Math.PI) / 180;
@@ -164,6 +159,10 @@ export class ThreeRaceLayer {
     disableObjectFog(this.scene);
     if (this.renderer) this.renderer.toneMappingExposure = look.exposure;
     this.street?.applyLampGlow(look.lampGlow);
+  }
+
+  updateGuidance(timeMs: number) {
+    this.street?.updateGuidance(timeMs);
   }
 
   syncCars(
@@ -275,6 +274,7 @@ export class ThreeRaceLayer {
       .multiply(rotationX);
     this.camera.projectionMatrix = m.multiply(l);
     clearSceneFog(this.scene);
+    this.street?.updateGuidance(performance.now());
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
     this.renderer.resetState();

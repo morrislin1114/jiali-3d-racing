@@ -3,12 +3,12 @@
 export type FacadeKind = "townhouse" | "arcade";
 
 const PALETTES = [
-  { wall: "#e8dcc4", tile: "#d7c7a6", frame: "#6b5a45", glass: "#8fb4c9", arcade: "#cbb89a" },
-  { wall: "#d9e2ea", tile: "#c5d2dc", frame: "#4d5d6b", glass: "#7aa0b8", arcade: "#b7c4ce" },
-  { wall: "#efe4d2", tile: "#e0d0b4", frame: "#7a6248", glass: "#9bb8c4", arcade: "#d2c0a4" },
-  { wall: "#e4ddd0", tile: "#cfc4b2", frame: "#5c5348", glass: "#86a8b4", arcade: "#c4b8a6" },
-  { wall: "#dce6d8", tile: "#c9d4c4", frame: "#4f5d4c", glass: "#8aafb0", arcade: "#bcc8b6" },
-  { wall: "#eadfd4", tile: "#d8c8b8", frame: "#6a5346", glass: "#93aec0", arcade: "#d0c0b0" },
+  { wall: "#f3e6cc", tile: "#e6d3ae", frame: "#7a654c", glass: "#a9c7d6", arcade: "#e0ccaa" },
+  { wall: "#e7eef4", tile: "#d5e0e8", frame: "#5b6b78", glass: "#93b4c6", arcade: "#cdd8e0" },
+  { wall: "#f6ead6", tile: "#ead8b8", frame: "#86684c", glass: "#b0c8d2", arcade: "#e4d0b0" },
+  { wall: "#f0e8da", tile: "#ddd0ba", frame: "#6a5e50", glass: "#9bb8c2", arcade: "#d8cbb6" },
+  { wall: "#e8f0e2", tile: "#d5e0cc", frame: "#5a6854", glass: "#9cbfbc", arcade: "#cdd8c4" },
+  { wall: "#f4e6da", tile: "#e4d0be", frame: "#765c4c", glass: "#a8c0cc", arcade: "#e2d0be" },
 ];
 
 const SIGN_COLORS = ["#c45c4a", "#3d7a78", "#d4a24a", "#5a6ea8", "#b86b3d", "#4f7d5a"];

@@ -45,9 +45,17 @@ export function buildTrack(): TrackRuntime {
     const lat = TRACK.nodes[i][1];
     const xy = toLocal(origin, { lng, lat });
     if (i > 0) s += dist(nodes[i - 1], xy);
-    const next = TRACK.nodes[Math.min(i + 1, TRACK.nodes.length - 1)];
+    const last = i === TRACK.nodes.length - 1;
+    const closed =
+      last &&
+      TRACK.nodes[0][0] === lng &&
+      TRACK.nodes[0][1] === lat &&
+      TRACK.nodes.length > 2;
+    const next = closed ? TRACK.nodes[1] : TRACK.nodes[Math.min(i + 1, TRACK.nodes.length - 1)];
     const nxy = toLocal(origin, { lng: next[0], lat: next[1] });
-    const headingDeg = vecToHeading({ x: nxy.x - xy.x, y: nxy.y - xy.y });
+    const headingDeg = last && !closed && nodes.length
+      ? nodes[nodes.length - 1].headingDeg
+      : vecToHeading({ x: nxy.x - xy.x, y: nxy.y - xy.y });
     nodes.push({ ...xy, lng, lat, s, headingDeg });
   }
   const checkpoints = TRACK.checkpoints.map((cp) => {

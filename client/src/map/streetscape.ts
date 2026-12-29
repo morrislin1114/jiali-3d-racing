@@ -4,6 +4,7 @@ import { dist } from "../game/geo";
 import type { TrackNode, TrackRuntime } from "../game/track";
 import { createFacadeCanvas, facadeTextureCount } from "./facades";
 import { createLampPrototype, createPolePrototype, createTreePrototype } from "./models";
+import { buildTrackGuidance, type GuidanceHandle } from "./trackGuidance";
 import { configureCanvasTexture } from "./webglSafe";
 
 function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}) {
@@ -85,30 +86,7 @@ function addDashedLane(scene: THREE.Scene, track: TrackRuntime, offset: number) 
 }
 
 function addCenterLines(scene: THREE.Scene, track: TrackRuntime) {
-  addRibbon(scene, track, 0.16, 0.145, mat(0xe0b000, { roughness: 0.4 }));
-  const left = track.nodes.map((n) => lateral(n, 0.28));
-  const right = track.nodes.map((n) => lateral(n, -0.28));
-  const make = (pts: Array<{ x: number; y: number }>) => {
-    const positions: number[] = [];
-    const indices: number[] = [];
-    for (let i = 0; i < pts.length; i++) {
-      const n = track.nodes[i];
-      const a = lateral({ ...n, x: pts[i].x, y: pts[i].y }, 0.07);
-      const b = lateral({ ...n, x: pts[i].x, y: pts[i].y }, -0.07);
-      positions.push(a.x, 0.14, -a.y, b.x, 0.14, -b.y);
-      if (i < pts.length - 1) {
-        const k = i * 2;
-        indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    scene.add(new THREE.Mesh(geo, mat(0xf0c400, { roughness: 0.4 })));
-  };
-  make(left);
-  make(right);
+  addRibbon(scene, track, 0.08, 0.15, mat(0xf0c400, { roughness: 0.4, emissive: 0x665000, emissiveIntensity: 0.25 }));
 }
 
 function addCrosswalks(scene: THREE.Scene, track: TrackRuntime) {
@@ -132,26 +110,6 @@ function addCrosswalks(scene: THREE.Scene, track: TrackRuntime) {
   }
 }
 
-function addCurbs(scene: THREE.Scene, track: TrackRuntime) {
-  const geo = new THREE.BoxGeometry(0.38, 0.16, 2.1);
-  const red = mat(0xc0392b);
-  const white = mat(0xf3f0ea);
-  const half = track.widthM / 2 + 0.15;
-  for (let i = 2; i < track.nodes.length - 2; i += 2) {
-    const prev = track.nodes[Math.max(0, i - 2)];
-    const next = track.nodes[Math.min(track.nodes.length - 1, i + 2)];
-    const turn = Math.abs((((next.headingDeg - prev.headingDeg) % 360) + 540) % 360 - 180);
-    if (turn < 16 && i % 6 !== 0) continue;
-    const n = track.nodes[i];
-    for (const side of [half, -half]) {
-      const p = lateral(n, side);
-      const curb = new THREE.Mesh(geo, i % 4 === 0 ? red : white);
-      curb.position.set(p.x, 0.1, -p.y);
-      curb.rotation.y = (-n.headingDeg * Math.PI) / 180;
-      scene.add(curb);
-    }
-  }
-}
 
 function bakePrototype(group: THREE.Group): { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[] }[] {
   group.updateMatrixWorld(true);
@@ -194,6 +152,7 @@ function instancePrototypes(
 export type StreetscapeHandle = {
   lampMeshes: THREE.InstancedMesh[];
   applyLampGlow: (intensity: number) => void;
+  updateGuidance: (timeMs: number) => void;
 };
 
 export function buildStreetscape(scene: THREE.Scene, track: TrackRuntime): StreetscapeHandle {
@@ -202,7 +161,7 @@ export function buildStreetscape(scene: THREE.Scene, track: TrackRuntime): Stree
   addDashedLane(scene, track, track.widthM * 0.25);
   addDashedLane(scene, track, -track.widthM * 0.25);
   addCrosswalks(scene, track);
-  addCurbs(scene, track);
+  const guidance: GuidanceHandle = buildTrackGuidance(scene, track);
 
   const trees: Array<{ x: number; y: number; headingDeg: number; scale?: number }> = [];
   const lamps: Array<{ x: number; y: number; headingDeg: number; scale?: number }> = [];
@@ -258,7 +217,17 @@ export function buildStreetscape(scene: THREE.Scene, track: TrackRuntime): Stree
         const canvasTex = textures[i % textures.length];
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(width, height, depth),
-          new THREE.MeshStandardMaterial({ map: canvasTex, roughness: 0.78, metalness: 0.04, fog: false }),
+          new THREE.MeshStandardMaterial({
+            map: canvasTex,
+            color: 0xfff4e4,
+            roughness: 0.62,
+            metalness: 0.03,
+            transparent: true,
+            opacity: 0.94,
+            emissive: 0x3a2a18,
+            emissiveIntensity: 0.08,
+            fog: false,
+          }),
         );
         body.position.set(p.x, height / 2, -p.y);
         body.rotation.y = (-n.headingDeg * Math.PI) / 180;
@@ -286,6 +255,9 @@ export function buildStreetscape(scene: THREE.Scene, track: TrackRuntime): Stree
           material.emissiveIntensity = intensity;
         }
       }
+    },
+    updateGuidance(timeMs: number) {
+      guidance.update(timeMs);
     },
   };
 }
