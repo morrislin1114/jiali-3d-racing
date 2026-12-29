@@ -5,7 +5,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BASE = "http://127.0.0.1:4173/?offline=1";
+const OFFLINE = "http://127.0.0.1:4173/?offline=1";
+const ONLINE = "http://127.0.0.1:4173/";
 const ARTIFACTS = "/opt/cursor/artifacts";
 
 function wait(ms) {
@@ -23,6 +24,18 @@ async function waitForUrl(url) {
     await wait(250);
   }
   throw new Error(`server did not start: ${url}`);
+}
+
+async function onlineStyleReachable() {
+  try {
+    const res = await fetch("https://tiles.openfreemap.org/styles/liberty", {
+      method: "GET",
+      signal: AbortSignal.timeout(4000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 function collectErrors(page, bucket) {
@@ -148,6 +161,154 @@ async function assertCameraAndZoom(page) {
   await page.getByTestId("cam-street").click();
 }
 
+function rectsIntersect(a, b) {
+  return !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+}
+
+async function assertSettingsClearOfZoom(page) {
+  const pop = page.getByTestId("settings-pop");
+  await pop.waitFor({ state: "visible" });
+  const popBox = await pop.boundingBox();
+  const zoomIn = await page.getByTestId("zoom-in").boundingBox();
+  const zoomOut = await page.getByTestId("zoom-out").boundingBox();
+  if (!popBox || !zoomIn || !zoomOut) throw new Error("missing settings or zoom bounding boxes");
+  if (rectsIntersect(popBox, zoomIn)) {
+    throw new Error(`settings-pop overlaps zoom-in: pop=${JSON.stringify(popBox)} zoomIn=${JSON.stringify(zoomIn)}`);
+  }
+  if (rectsIntersect(popBox, zoomOut)) {
+    throw new Error(`settings-pop overlaps zoom-out: pop=${JSON.stringify(popBox)} zoomOut=${JSON.stringify(zoomOut)}`);
+  }
+
+  const settingIds = ["light-cycle", "auto-accel", "auto-align"];
+  const steerMode = page.getByTestId("steer-mode");
+  if (await steerMode.count()) settingIds.push("steer-mode");
+
+  for (const id of settingIds) {
+    const btn = page.getByTestId(id);
+    await btn.waitFor({ state: "visible" });
+    const box = await btn.boundingBox();
+    if (!box) throw new Error(`missing box for ${id}`);
+    const probes = [
+      { name: "center", x: box.x + box.width / 2, y: box.y + box.height / 2 },
+      { name: "right", x: box.x + box.width - 4, y: box.y + box.height / 2 },
+    ];
+    for (const probe of probes) {
+      const hit = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        const button = el?.closest("button");
+        return {
+          testid: button?.getAttribute("data-testid") ?? el?.getAttribute("data-testid") ?? null,
+          tag: button?.tagName ?? el?.tagName ?? null,
+        };
+      }, probe);
+      if (hit.testid !== id) {
+        throw new Error(
+          `${id} ${probe.name} hit ${hit.testid ?? hit.tag ?? "nothing"} at (${probe.x.toFixed(1)}, ${probe.y.toFixed(1)})`,
+        );
+      }
+    }
+  }
+}
+
+async function assertSettingsPopover(page) {
+  const toggle = page.getByTestId("settings-toggle");
+  const pop = page.getByTestId("settings-pop");
+  await toggle.waitFor({ state: "visible" });
+  if (await pop.isVisible()) throw new Error("settings popover should start collapsed");
+  await toggle.click();
+  await pop.waitFor({ state: "visible" });
+  await page.getByTestId("light-cycle").waitFor({ state: "visible" });
+  await page.getByTestId("auto-accel").waitFor({ state: "visible" });
+  await page.getByTestId("auto-align").waitFor({ state: "visible" });
+  await assertSettingsClearOfZoom(page);
+  await toggle.click();
+  await pop.waitFor({ state: "hidden" });
+  await toggle.click();
+  await pop.waitFor({ state: "visible" });
+  await assertSettingsClearOfZoom(page);
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("missing viewport for outside click");
+  await page.mouse.click(Math.round(viewport.width / 2), Math.round(viewport.height / 2));
+  await pop.waitFor({ state: "hidden" });
+}
+
+async function decodeScreenshotPixels(page, png) {
+  const b64 = png.toString("base64");
+  return page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2d context missing");
+    ctx.drawImage(img, 0, 0);
+    const { data: pixels, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return { pixels: Array.from(pixels), width, height };
+  }, b64);
+}
+
+function classifyRacePixels(pixels, width, height) {
+  const x0 = Math.floor(width * 0.18);
+  const x1 = Math.floor(width * 0.82);
+  const y0 = Math.floor(height * 0.28);
+  const y1 = Math.floor(height * 0.78);
+  let samples = 0;
+  let paleBlue = 0;
+  let asphalt = 0;
+  let yellow = 0;
+  let green = 0;
+  let car = 0;
+  const buckets = new Set();
+  for (let y = y0; y < y1; y += 2) {
+    for (let x = x0; x < x1; x += 2) {
+      const i = (y * width + x) * 4;
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      samples += 1;
+      buckets.add(`${r >> 4},${g >> 4},${b >> 4}`);
+      const pale = b > 168 && g > 150 && r > 128 && b + 8 >= r && Math.abs(g - b) < 55;
+      if (pale) paleBlue += 1;
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      if (max < 110 && min > 12 && max - min < 36 && r < 100 && g < 105 && b < 112) asphalt += 1;
+      if (r > 165 && g > 125 && b < 120 && r > b + 45 && g > b + 20) yellow += 1;
+      if (g > 68 && g > r + 10 && g > b + 6 && r < 170 && b < 160) green += 1;
+      const teal = g > 70 && b > 70 && r < 110 && g > r + 24 && Math.abs(g - b) < 60;
+      const cream = r > 190 && g > 180 && b > 150 && Math.abs(r - g) < 40;
+      if (teal || cream) car += 1;
+    }
+  }
+  return {
+    samples,
+    paleBlueRatio: paleBlue / samples,
+    asphalt,
+    yellow,
+    green,
+    car,
+    uniqueBuckets: buckets.size,
+  };
+}
+
+async function assertRaceViewportColors(page, label) {
+  const png = await page.screenshot({ type: "png" });
+  const decoded = await decodeScreenshotPixels(page, png);
+  const stats = classifyRacePixels(decoded.pixels, decoded.width, decoded.height);
+  if (stats.paleBlueRatio > 0.78) {
+    throw new Error(`${label}: viewport is a pale-blue silhouette (${(stats.paleBlueRatio * 100).toFixed(1)}% pale blue)`);
+  }
+  if (stats.uniqueBuckets < 18) {
+    throw new Error(`${label}: viewport colors too uniform (${stats.uniqueBuckets} buckets)`);
+  }
+  if (stats.asphalt < 40) throw new Error(`${label}: missing dark-gray asphalt pixels (${stats.asphalt})`);
+  if (stats.yellow < 8) throw new Error(`${label}: missing yellow lane-line pixels (${stats.yellow})`);
+  if (stats.green < 12) throw new Error(`${label}: missing green tree pixels (${stats.green})`);
+  if (stats.car < 8) throw new Error(`${label}: missing player-car color pixels (${stats.car})`);
+  return stats;
+}
+
 async function assertMobileModalClear(page) {
   await page.getByTestId("open-race-legal").click();
   const modal = page.locator("#licenses-modal");
@@ -185,17 +346,49 @@ async function startSingle(page) {
   await page.locator("#hud-speed").waitFor({ state: "visible" });
 }
 
+async function runOnlineProbe(browser) {
+  const reachable = await onlineStyleReachable();
+  if (!reachable) {
+    console.log("online style unreachable; skipping online pixel probe");
+    return;
+  }
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  collectErrors(page, errors);
+  await page.goto(ONLINE, { waitUntil: "load" });
+  await page.getByTestId("home").waitFor();
+  await startSingle(page);
+  await page.locator("#map canvas").first().waitFor({ state: "visible" });
+  await page.waitForTimeout(1200);
+  await assertRaceViewportColors(page, "online");
+  await assertCamBarBelowHud(page);
+  await assertOsmInViewport(page);
+  if (errors.length) throw new Error(`online errors:\n${errors.join("\n")}`);
+  await page.close();
+  console.log("online style pixel probe ok");
+}
+
 async function main() {
   await mkdir(ARTIFACTS, { recursive: true });
   const server = spawn("npm", ["run", "start", "-w", "server"], {
     cwd: ROOT,
     stdio: "inherit",
+    detached: true,
     env: { ...process.env, PORT: "8787" },
   });
   const preview = spawn("npm", ["run", "preview", "-w", "client"], {
     cwd: ROOT,
     stdio: "inherit",
+    detached: true,
   });
+  const stopChild = (child) => {
+    if (!child.pid) return;
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      child.kill("SIGTERM");
+    }
+  };
   try {
     await waitForUrl("http://127.0.0.1:4173/");
     await waitForUrl("http://127.0.0.1:8787/health");
@@ -205,10 +398,12 @@ async function main() {
       args: ["--use-gl=angle", "--use-angle=swiftshader", "--ignore-gpu-blocklist", "--enable-webgl"],
     });
 
+    await runOnlineProbe(browser);
+
     const desktopErrors = [];
     const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     collectErrors(desktop, desktopErrors);
-    await desktop.goto(BASE, { waitUntil: "load" });
+    await desktop.goto(OFFLINE, { waitUntil: "load" });
     await desktop.getByTestId("home").waitFor();
     await assertHomeLegal(desktop);
     await assertStreetViewLink(desktop);
@@ -217,10 +412,13 @@ async function main() {
     await desktop.locator("#map canvas").first().waitFor({ state: "visible" });
     await assertCameraAndZoom(desktop);
     await assertCamBarBelowHud(desktop);
+    await assertSettingsPopover(desktop);
     await assertOsmInViewport(desktop);
     await desktop.keyboard.down("ArrowUp");
     await desktop.waitForTimeout(1800);
     await desktop.keyboard.up("ArrowUp");
+    await assertRaceViewportColors(desktop, "offline-desktop");
+    await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-desktop.png` });
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-desktop-r2.png` });
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-desktop.png` });
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-race-desktop-r2.png` });
@@ -233,7 +431,7 @@ async function main() {
       hasTouch: true,
     });
     collectErrors(mobile, mobileErrors);
-    await mobile.goto(BASE, { waitUntil: "load" });
+    await mobile.goto(OFFLINE, { waitUntil: "load" });
     await mobile.getByTestId("home").waitFor();
     await assertHomeLegal(mobile);
     await assertLobbyButtonsClear(mobile);
@@ -242,9 +440,18 @@ async function main() {
     await startSingle(mobile);
     await assertCameraAndZoom(mobile);
     await assertCamBarBelowHud(mobile);
+    await assertSettingsPopover(mobile);
     await assertOsmInViewport(mobile);
     await assertMobileModalClear(mobile);
     await mobile.waitForTimeout(800);
+    await assertRaceViewportColors(mobile, "offline-mobile");
+    await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile.png` });
+    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-pop").waitFor({ state: "visible" });
+    await assertSettingsClearOfZoom(mobile);
+    await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings.png` });
+    await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings-r1.png` });
+    await mobile.getByTestId("settings-toggle").click();
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile-r2.png` });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile.png` });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-race-mobile-r2.png` });
@@ -253,8 +460,8 @@ async function main() {
     await browser.close();
     console.log("smoke ok");
   } finally {
-    preview.kill("SIGTERM");
-    server.kill("SIGTERM");
+    stopChild(preview);
+    stopChild(server);
   }
 }
 

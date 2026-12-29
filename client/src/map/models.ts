@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { carById, type CarId } from "../game/cars";
 
 function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.12, ...extras });
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.12, fog: false, ...extras });
 }
 
 export function createRaceCar(carId: CarId, ghost = false): THREE.Group {

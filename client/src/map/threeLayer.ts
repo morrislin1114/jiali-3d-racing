@@ -18,39 +18,9 @@ import {
   createTemple,
 } from "./models";
 import { buildStreetscape, type StreetscapeHandle } from "./streetscape";
+import { clearSceneFog, disableMaterialFog, disableObjectFog } from "./webglSafe";
 import type { CarId } from "../game/cars";
 import type { TrackRuntime } from "../game/track";
-
-function paintSkyDome(scene: THREE.Scene, sky: string, horizon: string, fog: string) {
-  const dome = scene.getObjectByName("skyDome") as THREE.Mesh | undefined;
-  const material = dome?.material as THREE.MeshBasicMaterial | undefined;
-  const map = material?.map as THREE.CanvasTexture | undefined;
-  const canvas = map?.image as HTMLCanvasElement | undefined;
-  const ctx = canvas?.getContext("2d");
-  if (!ctx || !map || !canvas) return;
-  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  g.addColorStop(0, sky);
-  g.addColorStop(0.55, horizon);
-  g.addColorStop(1, fog);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  map.needsUpdate = true;
-}
-
-function createSkyDome(): THREE.Mesh {
-  const canvas = document.createElement("canvas");
-  canvas.width = 16;
-  canvas.height = 256;
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(2600, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }),
-  );
-  mesh.name = "skyDome";
-  mesh.frustumCulled = false;
-  return mesh;
-}
 
 function disposeObject(obj: THREE.Object3D) {
   obj.traverse((child) => {
@@ -101,7 +71,9 @@ export class ThreeRaceLayer {
       antialias: true,
     });
     this.renderer.autoClear = false;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene.clear();
+    clearSceneFog(this.scene);
     this.buildWorld();
     this.applyLight("day");
     this.ready = true;
@@ -115,7 +87,6 @@ export class ThreeRaceLayer {
   }
 
   private buildWorld() {
-    this.scene.add(createSkyDome());
     this.street = buildStreetscape(this.scene, this.track);
     const temple = createTemple();
     this.addAt(temple, TRACK.landmarks.temple.lng, TRACK.landmarks.temple.lat, 10);
@@ -162,11 +133,12 @@ export class ThreeRaceLayer {
         transparent: true,
         opacity: 0.42,
         depthWrite: false,
+        fog: false,
       }),
     );
     this.scene.add(this.smoke);
 
-    const skidMat = new THREE.MeshBasicMaterial({ color: 0x1a1a1a, transparent: true, opacity: 0.38 });
+    const skidMat = new THREE.MeshBasicMaterial({ color: 0x1a1a1a, transparent: true, opacity: 0.38, fog: false });
     for (let i = 0; i < 64; i++) {
       const mark = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 1.4), skidMat);
       mark.rotation.x = -Math.PI / 2;
@@ -174,6 +146,8 @@ export class ThreeRaceLayer {
       this.skids.push(mark);
       this.scene.add(mark);
     }
+    disableObjectFog(this.scene);
+    clearSceneFog(this.scene);
   }
 
   applyLight(preset: LightPreset) {
@@ -186,10 +160,10 @@ export class ThreeRaceLayer {
     sun.position.set(40, 80, 20);
     this.scene.add(amb, hemi, sun);
     this.lights.push(amb, hemi, sun);
-    this.scene.fog = new THREE.Fog(look.fog, 70, 380);
+    clearSceneFog(this.scene);
+    disableObjectFog(this.scene);
     if (this.renderer) this.renderer.toneMappingExposure = look.exposure;
     this.street?.applyLampGlow(look.lampGlow);
-    paintSkyDome(this.scene, look.sky, look.horizon, look.fogCss);
   }
 
   syncCars(
@@ -210,6 +184,7 @@ export class ThreeRaceLayer {
       let mesh = this.cars.get(p.id);
       if (!mesh) {
         mesh = createRaceCar(p.carId, !!p.ghost);
+        disableObjectFog(mesh);
         this.cars.set(p.id, mesh);
         this.scene.add(mesh);
       }
@@ -281,6 +256,7 @@ export class ThreeRaceLayer {
       p.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         const material = mesh.material as THREE.MeshStandardMaterial | undefined;
+        disableMaterialFog(material);
         if (material && "emissiveIntensity" in material) {
           material.emissiveIntensity = active ? 0.95 : 0.18;
         }
@@ -298,8 +274,10 @@ export class ThreeRaceLayer {
       .scale(new THREE.Vector3(scale, -scale, scale))
       .multiply(rotationX);
     this.camera.projectionMatrix = m.multiply(l);
+    clearSceneFog(this.scene);
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
+    this.renderer.resetState();
     this.map.triggerRepaint();
   }
 }

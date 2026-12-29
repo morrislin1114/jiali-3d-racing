@@ -122,27 +122,62 @@ input[type="text"] {
   pointer-events: auto;
 }
 .hud .legal-footer p { margin: 0; display: inline; }
-.hud-top, .hud-bottom, .minimap, .touch, .race-tools, .banner, .hud .legal-footer {
+.hud-top, .hud-bottom, .minimap, .touch, .race-tools, .banner, .hud .legal-footer, .settings-pop, .hud-actions {
   pointer-events: auto;
 }
 .hud-stack {
   position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 10px;
+  top: 8px;
+  left: 8px;
+  right: 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   pointer-events: none;
-  z-index: 8;
+  z-index: 14;
 }
 .hud-top {
   position: relative;
   display: flex;
   justify-content: flex-start;
-  gap: 8px;
-  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: nowrap;
   pointer-events: auto;
+}
+.hud-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+  align-items: stretch;
+}
+.icon-btn {
+  min-width: 42px;
+  padding: 6px 8px;
+  font-size: 16px;
+}
+.icon-btn.active { outline: 2px solid var(--gold); }
+.settings-pop {
+  position: absolute;
+  top: 112px;
+  right: 58px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid #ffffff22;
+  border-radius: 12px;
+  z-index: 20;
+}
+.settings-pop button {
+  background: #183044;
+  color: var(--text);
+  border: 1px solid #ffffff22;
+  border-radius: 10px;
+  padding: 8px 10px;
+  text-align: left;
 }
 .cam-row {
   display: flex;
@@ -153,13 +188,15 @@ input[type="text"] {
 }
 .stat {
   background: var(--panel);
-  border-radius: 12px;
-  padding: 8px 10px;
-  min-width: 88px;
+  border-radius: 10px;
+  padding: 6px 8px;
+  min-width: 64px;
 }
-.stat b { display: block; font-size: 22px; }
+.stat span { display: block; font-size: 11px; color: var(--muted); }
+.stat b { display: block; font-size: 20px; }
+.nitro-stat { min-width: 72px; }
 .nitro {
-  height: 10px;
+  height: 8px;
   background: #243746;
   border-radius: 99px;
   overflow: hidden;
@@ -195,6 +232,10 @@ input[type="text"] {
   border: 1px solid #ffffff22;
   border-radius: 10px;
   padding: 8px 10px;
+}
+.race-tools button {
+  padding: 6px 10px;
+  font-size: 13px;
 }
 .cam-bar {
   position: relative;
@@ -277,7 +318,9 @@ body.modal-open .touch,
 body.modal-open .steer-bar,
 body.modal-open .race-tools,
 body.modal-open .cam-bar,
-body.modal-open .zoom-btns {
+body.modal-open .zoom-btns,
+body.modal-open .settings-pop,
+body.modal-open .hud-actions {
   visibility: hidden;
   pointer-events: none;
 }
@@ -330,15 +373,26 @@ body.modal-open .zoom-btns {
 
 @media (max-width: 720px) {
   .cars { grid-template-columns: 1fr; }
-  .hud-top { flex-wrap: wrap; }
-  .stat b { font-size: 18px; }
-  .minimap { width: 96px; height: 96px; bottom: 176px; }
-  .race-tools { bottom: 176px; max-width: calc(100% - 120px); }
+  .hud-stack { top: 6px; left: 6px; right: 6px; gap: 4px; }
+  .hud-top { gap: 4px; }
+  .stat { min-width: 0; flex: 1 1 0; padding: 4px 5px; border-radius: 8px; }
+  .stat span { font-size: 9px; }
+  .stat b { font-size: 14px; }
+  .nitro-stat { flex: 1.1 1 0; }
+  .nitro { height: 6px; margin-top: 4px; }
+  .hud-actions { gap: 4px; }
+  .icon-btn { min-width: 36px; padding: 4px 6px; font-size: 15px; }
+  #settings-btn { font-size: 0; }
+  #settings-btn::before { content: "⚙️"; font-size: 16px; }
+  .settings-pop { top: 96px; right: 52px; min-width: 156px; }
+  .minimap { width: 88px; height: 88px; bottom: 168px; right: 6px; }
+  .race-tools { bottom: 168px; left: 6px; max-width: calc(100% - 110px); }
   .legal-footer { font-size: 11px; }
   .hud .legal-footer { height: 32px; max-height: 32px; font-size: 10px; }
-  .touch { bottom: 40px; }
-  .touch button { width: 58px; height: 58px; font-size: 14px; }
-  .cam-bar { max-width: calc(100% - 64px); }
-  .steer-bar { bottom: 108px; }
-  .race-tools { bottom: 176px; }
+  .touch { bottom: 36px; padding: 4px 6px; }
+  .touch button { width: 54px; height: 54px; font-size: 13px; }
+  .cam-bar { max-width: calc(100% - 56px); gap: 4px; }
+  .cam-bar button { padding: 6px 8px; font-size: 12px; }
+  .zoom-btns button { width: 36px; height: 36px; font-size: 18px; }
+  .steer-bar { bottom: 100px; height: 46px; left: 8px; right: 8px; }
 }

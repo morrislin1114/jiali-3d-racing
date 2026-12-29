@@ -4,6 +4,7 @@ import { dist } from "../game/geo";
 import type { TrackNode, TrackRuntime } from "../game/track";
 import { createFacadeCanvas, facadeTextureCount } from "./facades";
 import { createLampPrototype, createPolePrototype, createTreePrototype } from "./models";
+import { configureCanvasTexture } from "./webglSafe";
 
 function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}) {
   return new THREE.MeshStandardMaterial({
@@ -11,6 +12,7 @@ function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}) {
     roughness: 0.7,
     metalness: 0.08,
     side: THREE.DoubleSide,
+    fog: false,
     ...extras,
   });
 }
@@ -206,8 +208,9 @@ export function buildStreetscape(scene: THREE.Scene, track: TrackRuntime): Stree
   const lamps: Array<{ x: number; y: number; headingDeg: number; scale?: number }> = [];
   const poles: Array<{ x: number; y: number; headingDeg: number; scale?: number }> = [];
   const textures = Array.from({ length: facadeTextureCount() }, (_, i) => {
-    const tex = new THREE.CanvasTexture(createFacadeCanvas(i, i % 2 === 0 ? "arcade" : "townhouse"));
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = configureCanvasTexture(
+      new THREE.CanvasTexture(createFacadeCanvas(i, i % 2 === 0 ? "arcade" : "townhouse")),
+    );
     tex.anisotropy = 4;
     return tex;
   });
@@ -255,7 +258,7 @@ export function buildStreetscape(scene: THREE.Scene, track: TrackRuntime): Stree
         const canvasTex = textures[i % textures.length];
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(width, height, depth),
-          new THREE.MeshStandardMaterial({ map: canvasTex, roughness: 0.78, metalness: 0.04 }),
+          new THREE.MeshStandardMaterial({ map: canvasTex, roughness: 0.78, metalness: 0.04, fog: false }),
         );
         body.position.set(p.x, height / 2, -p.y);
         body.rotation.y = (-n.headingDeg * Math.PI) / 180;
