@@ -1,0 +1,24 @@
+{
+  "name": "jiali-3d-racing",
+  "private": true,
+  "version": "1.0.0",
+  "description": "台南佳里實景 3D 多人網頁賽車 MVP",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w server & npm run dev -w client",
+    "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
+    "build": "npm run build -w client && npm run build -w server",
+    "test": "npm run test -w client && npm run test -w server",
+    "preview": "npm run preview -w client",
+    "smoke": "node e2e/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
+  }
+}
