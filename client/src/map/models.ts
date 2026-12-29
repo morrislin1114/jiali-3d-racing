@@ -60,7 +60,7 @@ export function createRaceCar(carId: CarId, ghost = false): THREE.Group {
     g.add(flame);
   }
   g.userData.carId = carId;
-  g.scale.setScalar(3.2);
+  g.scale.setScalar(6.4);
   return g;
 }
 

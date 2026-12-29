@@ -109,6 +109,16 @@ async function assertStreetViewLink(page) {
   if (iframes !== 0) throw new Error(`expected zero iframes, found ${iframes}`);
 }
 
+async function assertCamBarBelowHud(page) {
+  const hudTop = await page.getByTestId("hud-top").boundingBox();
+  const camBar = await page.getByTestId("camera-presets").boundingBox();
+  if (!hudTop || !camBar) throw new Error("missing hud-top or cam-bar box");
+  const hudBottom = hudTop.y + hudTop.height;
+  if (camBar.y < hudBottom) {
+    throw new Error(`cam-bar overlaps hud-top: camBar.top=${camBar.y} hudTop.bottom=${hudBottom}`);
+  }
+}
+
 async function assertCameraAndZoom(page) {
   const hud = page.getByTestId("hud");
   await hud.waitFor({ state: "visible" });
@@ -206,7 +216,12 @@ async function main() {
     await startSingle(desktop);
     await desktop.locator("#map canvas").first().waitFor({ state: "visible" });
     await assertCameraAndZoom(desktop);
+    await assertCamBarBelowHud(desktop);
     await assertOsmInViewport(desktop);
+    await desktop.keyboard.down("ArrowUp");
+    await desktop.waitForTimeout(1800);
+    await desktop.keyboard.up("ArrowUp");
+    await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-desktop-r2.png` });
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-desktop.png` });
     await desktop.screenshot({ path: `${ARTIFACTS}/jiali-race-desktop-r2.png` });
     if (desktopErrors.length) throw new Error(`desktop errors:\n${desktopErrors.join("\n")}`);
@@ -226,8 +241,11 @@ async function main() {
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-home-mobile-r2.png` });
     await startSingle(mobile);
     await assertCameraAndZoom(mobile);
+    await assertCamBarBelowHud(mobile);
     await assertOsmInViewport(mobile);
     await assertMobileModalClear(mobile);
+    await mobile.waitForTimeout(800);
+    await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile-r2.png` });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile.png` });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-race-mobile-r2.png` });
     if (mobileErrors.length) throw new Error(`mobile errors:\n${mobileErrors.join("\n")}`);

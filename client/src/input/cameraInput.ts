@@ -47,4 +47,5 @@ export function bindCameraGestures(
   };
   target.addEventListener("pointerup", release);
   target.addEventListener("pointercancel", release);
+  target.addEventListener("lostpointercapture", release);
 }

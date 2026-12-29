@@ -6,7 +6,7 @@ import {
   type Map as MapLibreMap,
 } from "maplibre-gl";
 import { TRACK } from "../game/trackData";
-import { toLocal } from "../game/geo";
+import { headingToVec, toLocal } from "../game/geo";
 import { LIGHTS, type LightPreset } from "./lighting";
 import {
   createBarrier,
@@ -123,6 +123,9 @@ export class ThreeRaceLayer {
     this.addAt(mill, TRACK.landmarks.sugarMill.lng, TRACK.landmarks.sugarMill.lat, -8);
     const arch = createStartArch();
     this.addAt(arch, TRACK.start.lng, TRACK.start.lat, TRACK.start.headingDeg);
+    const back = headingToVec(TRACK.start.headingDeg);
+    arch.position.x -= back.x * 14;
+    arch.position.z += back.y * 14;
 
     this.pillars = this.track.checkpoints.map((cp, i) => {
       const p = createCheckpointPillar(i === 0);
@@ -257,6 +260,18 @@ export class ThreeRaceLayer {
         this.skidIndex += 1;
         this.lastSkid = { x: p.x, y: p.y };
       }
+    }
+  }
+
+  clearRaceFx() {
+    for (const mark of this.skids) mark.visible = false;
+    this.skidIndex = 0;
+    this.lastSkid = { x: 0, y: 0 };
+    this.smokeLife.fill(0);
+    if (this.smoke) {
+      const attr = this.smoke.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < this.smokeLife.length; i++) attr.array[i * 3 + 1] = -20;
+      attr.needsUpdate = true;
     }
   }
 

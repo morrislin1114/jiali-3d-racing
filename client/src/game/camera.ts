@@ -10,12 +10,13 @@ export type CameraPreset = {
   label: string;
   zoom: number;
   pitch: number;
+  lookAheadM: number;
 };
 
 export const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
-  overhead: { id: "overhead", label: "鳥瞰", zoom: 16.6, pitch: 48 },
-  chase: { id: "chase", label: "標準追尾", zoom: 18.0, pitch: 66 },
-  street: { id: "street", label: "貼地街景追尾", zoom: 19.2, pitch: 78 },
+  overhead: { id: "overhead", label: "鳥瞰", zoom: 16.6, pitch: 48, lookAheadM: 8 },
+  chase: { id: "chase", label: "標準追尾", zoom: 18.0, pitch: 66, lookAheadM: 18 },
+  street: { id: "street", label: "貼地街景追尾", zoom: 19.0, pitch: 72, lookAheadM: 20 },
 };
 
 export const DEFAULT_CAMERA_PRESET: CameraPresetId = "street";
@@ -43,13 +44,21 @@ export function dampAngleDeg(current: number, target: number, dt: number, lambda
   return lerpAngleDeg(current, target, dampFactor(dt, lambda));
 }
 
+export function lookAheadPoint(
+  car: { x: number; y: number; headingDeg: number },
+  lookAheadM: number,
+): { x: number; y: number } {
+  const fwd = headingToVec(car.headingDeg);
+  return { x: car.x + fwd.x * lookAheadM, y: car.y + fwd.y * lookAheadM };
+}
+
 export function createFollowCamera(
   car: { x: number; y: number; headingDeg: number },
   origin: LngLat,
   presetId: CameraPresetId = DEFAULT_CAMERA_PRESET,
 ): FollowCameraState {
   const preset = CAMERA_PRESETS[presetId];
-  const ll = toLngLat(origin, car);
+  const ll = toLngLat(origin, lookAheadPoint(car, preset.lookAheadM));
   return {
     presetId,
     zoom: preset.zoom,
@@ -99,9 +108,7 @@ export function stepFollowCamera(
   dt: number,
 ): FollowCameraState {
   const preset = CAMERA_PRESETS[state.presetId];
-  const backM = state.presetId === "street" ? 11 : state.presetId === "chase" ? 20 : 30;
-  const back = headingToVec(car.headingDeg);
-  const target = toLngLat(origin, { x: car.x - back.x * backM, y: car.y - back.y * backM });
+  const target = toLngLat(origin, lookAheadPoint(car, preset.lookAheadM));
   const posT = dampFactor(dt, 7.2);
   const pitchT = dampFactor(dt, 5.4);
   const pullTarget = car.boosting ? -0.32 : 0;

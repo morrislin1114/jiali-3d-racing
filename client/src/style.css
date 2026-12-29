@@ -125,15 +125,31 @@ input[type="text"] {
 .hud-top, .hud-bottom, .minimap, .touch, .race-tools, .banner, .hud .legal-footer {
   pointer-events: auto;
 }
-.hud-top {
+.hud-stack {
   position: absolute;
   top: 10px;
   left: 10px;
   right: 10px;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 8;
+}
+.hud-top {
+  position: relative;
+  display: flex;
   justify-content: flex-start;
   gap: 8px;
   flex-wrap: wrap;
+  pointer-events: auto;
+}
+.cam-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
 }
 .stat {
   background: var(--panel);
@@ -181,26 +197,21 @@ input[type="text"] {
   padding: 8px 10px;
 }
 .cam-bar {
-  position: absolute;
-  top: 86px;
-  left: 10px;
+  position: relative;
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
   pointer-events: auto;
   max-width: calc(100% - 70px);
-  z-index: 8;
 }
 .cam-bar button.active { outline: 2px solid var(--gold); }
 .zoom-btns {
-  position: absolute;
-  right: 10px;
-  top: 86px;
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
   pointer-events: auto;
-  z-index: 9;
+  margin-left: auto;
 }
 .zoom-btns button { width: 42px; height: 42px; font-size: 22px; padding: 0; }
 
@@ -327,8 +338,7 @@ body.modal-open .zoom-btns {
   .hud .legal-footer { height: 32px; max-height: 32px; font-size: 10px; }
   .touch { bottom: 40px; }
   .touch button { width: 58px; height: 58px; font-size: 14px; }
-  .cam-bar { top: 118px; bottom: auto; max-width: calc(100% - 64px); }
-  .zoom-btns { top: 118px; bottom: auto; }
+  .cam-bar { max-width: calc(100% - 64px); }
   .steer-bar { bottom: 108px; }
   .race-tools { bottom: 176px; }
 }

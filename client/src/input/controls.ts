@@ -31,18 +31,24 @@ export class InputController {
     };
     root.querySelectorAll<HTMLElement>("[data-touch]").forEach((btn) => {
       const name = btn.dataset.touch as keyof typeof this.touch;
-      const down = (e: Event) => {
+      let activeId: number | null = null;
+      const down = (e: PointerEvent) => {
+        if (activeId !== null) return;
         e.preventDefault();
+        activeId = e.pointerId;
+        btn.setPointerCapture(e.pointerId);
         set(name, true);
       };
-      const up = (e: Event) => {
+      const up = (e: PointerEvent) => {
+        if (activeId !== e.pointerId) return;
         e.preventDefault();
+        activeId = null;
         set(name, false);
       };
       btn.addEventListener("pointerdown", down);
       btn.addEventListener("pointerup", up);
-      btn.addEventListener("pointerleave", up);
       btn.addEventListener("pointercancel", up);
+      btn.addEventListener("lostpointercapture", up);
     });
   }
 
@@ -63,6 +69,7 @@ export class InputController {
       if (knob) knob.style.left = "50%";
     };
     bar.addEventListener("pointerdown", (e) => {
+      if (activeId !== null) return;
       e.preventDefault();
       activeId = e.pointerId;
       bar.setPointerCapture(e.pointerId);
@@ -80,6 +87,7 @@ export class InputController {
     };
     bar.addEventListener("pointerup", end);
     bar.addEventListener("pointercancel", end);
+    bar.addEventListener("lostpointercapture", end);
   }
 
   queueReset() {

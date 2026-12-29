@@ -405,7 +405,8 @@ function renderLobby(room: { code: string; hostId: string; players: LobbyPlayer[
 
 function hud() {
   const root = el("div", { class: "hud", "data-testid": "hud" });
-  const top = el("div", { class: "hud-top" });
+  const stack = el("div", { class: "hud-stack" });
+  const top = el("div", { class: "hud-top", "data-testid": "hud-top" });
   const speed = el("div", { class: "stat" });
   speed.append(el("span", { text: "速度 km/h" }), el("b", { id: "hud-speed", text: "0" }));
   const lap = el("div", { class: "stat" });
@@ -478,6 +479,9 @@ function hud() {
     syncCameraHud();
   });
   zoomBtns.append(zoomIn, zoomOut);
+  const camRow = el("div", { class: "cam-row" });
+  camRow.append(camBar, zoomBtns);
+  stack.append(top, camRow);
 
   const canvas = el("canvas", { class: "minimap", id: "minimap", width: "132", height: "132" }) as HTMLCanvasElement;
   const touchClass = `touch${input.isTouch ? " show" : ""}${input.steerMode === "buttons" ? " buttons-lg" : ""}`;
@@ -521,7 +525,7 @@ function hud() {
   root.dataset.cameraPreset = camera.presetId;
   root.dataset.zoom = camera.zoom.toFixed(2);
   root.dataset.pitch = camera.pitch.toFixed(1);
-  root.append(top, tools, camBar, zoomBtns, canvas, touch, steerBar, count, banner, raceLegalFooter());
+  root.append(stack, tools, canvas, touch, steerBar, count, banner, raceLegalFooter());
   input.bindTouch(touch);
   input.bindAnalog(steerBar);
   return root;
@@ -597,6 +601,7 @@ function beginRace(withCountdown: boolean) {
   state.lapStartedAt = state.startedAt;
   stateSender.reset();
   camera = createFollowCamera(state.car, track.origin, state.cameraPreset);
+  threeLayer?.clearRaceFx();
   ui.replaceChildren(hud(), licensesModal());
   if (withCountdown) {
     state.countdown = 3;
@@ -649,11 +654,13 @@ function updateHud(now: number) {
 function followCamera(dt: number) {
   if (!mapHandle) return;
   camera = stepFollowCamera(camera, state.car, track.origin, dt);
+  const street = camera.presetId === "street";
   mapHandle.map.jumpTo({
     center: [camera.lng, camera.lat],
     bearing: camera.bearing,
     pitch: camera.pitch,
     zoom: effectiveCameraZoom(camera),
+    padding: street ? { top: 20, bottom: 240, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
   });
   syncCameraHud();
 }
