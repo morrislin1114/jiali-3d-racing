@@ -20,6 +20,16 @@ import {
 import type { CarId } from "../game/cars";
 import type { TrackRuntime } from "../game/track";
 
+function disposeObject(obj: THREE.Object3D) {
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const material = mesh.material;
+    if (Array.isArray(material)) material.forEach((m) => m.dispose());
+    else if (material) material.dispose();
+  });
+}
+
 export class ThreeRaceLayer {
   readonly layer: CustomLayerInterface;
   private map: MapLibreMap | null = null;
@@ -141,6 +151,7 @@ export class ThreeRaceLayer {
     for (const [id, mesh] of this.cars) {
       if (!seen.has(id)) {
         this.scene.remove(mesh);
+        disposeObject(mesh);
         this.cars.delete(id);
       }
     }

@@ -12,7 +12,17 @@ export type NetHandlers = {
   onRaceStart: () => void;
   onSnapshot: (payload: {
     t: number;
-    cars: Array<{ id: string; x: number; y: number; headingDeg: number; speed: number; lap: number; finished: boolean }>;
+    cars: Array<{
+      id: string;
+      nickname?: string;
+      carId?: string;
+      x: number;
+      y: number;
+      headingDeg: number;
+      speed: number;
+      lap: number;
+      finished: boolean;
+    }>;
   }) => void;
   onPodium: (rows: Array<{ id: string; nickname: string; totalMs: number; place: number }>) => void;
   onError: (message: string) => void;

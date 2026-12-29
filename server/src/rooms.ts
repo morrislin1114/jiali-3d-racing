@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { validatePlayerState } from "./bounds.js";
 import { sanitizeCarId, sanitizeNickname } from "./nickname.js";
 
 export type PlayerState = {
@@ -26,9 +27,13 @@ export type Room = {
   players: Map<string, Player>;
   phase: "lobby" | "countdown" | "racing" | "finished";
   createdAt: number;
+  finishedAt: number | null;
+  countdownTimers: ReturnType<typeof setTimeout>[];
 };
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const CODE_ATTEMPTS = 24;
+export const FINISHED_IDLE_MS = 90_000;
 
 export function generateRoomCode(): string {
   const bytes = randomBytes(4);
@@ -68,7 +73,11 @@ export class RoomManager {
     this.leave(playerId);
     let code = generateRoomCode();
     let guard = 0;
-    while (this.rooms.has(code) && guard++ < 20) code = generateRoomCode();
+    while (this.rooms.has(code) && guard < CODE_ATTEMPTS) {
+      code = generateRoomCode();
+      guard += 1;
+    }
+    if (this.rooms.has(code)) return { ok: false, reason: "房間數已達上限" };
     const player: Player = { id: playerId, nickname: nick.value, carId, host: true, state: emptyState() };
     const room: Room = {
       code,
@@ -76,6 +85,8 @@ export class RoomManager {
       players: new Map([[playerId, player]]),
       phase: "lobby",
       createdAt: Date.now(),
+      finishedAt: null,
+      countdownTimers: [],
     };
     this.rooms.set(code, room);
     this.playerRoom.set(playerId, code);
@@ -114,6 +125,7 @@ export class RoomManager {
     const room = this.roomOf(playerId);
     if (!room) return { ok: false, reason: "尚未加入房間" };
     if (room.hostId !== playerId) return { ok: false, reason: "只有房主可以開始" };
+    if (room.phase !== "lobby") return { ok: false, reason: "比賽已開始或倒數中" };
     if (room.players.size < 2) return { ok: false, reason: "至少需要 2 位玩家" };
     room.phase = "countdown";
     return { ok: true, room };
@@ -121,40 +133,64 @@ export class RoomManager {
 
   setRacing(code: string) {
     const room = this.rooms.get(code);
-    if (room) room.phase = "racing";
+    if (room && room.phase === "countdown") room.phase = "racing";
+  }
+
+  addCountdownTimer(code: string, handle: ReturnType<typeof setTimeout>) {
+    const room = this.rooms.get(code);
+    if (room) room.countdownTimers.push(handle);
+  }
+
+  clearCountdown(code: string) {
+    const room = this.rooms.get(code);
+    if (!room) return;
+    for (const handle of room.countdownTimers) clearTimeout(handle);
+    room.countdownTimers = [];
   }
 
   updateState(playerId: string, next: PlayerState): Room | null {
+    if (!validatePlayerState(next)) return null;
     const room = this.roomOf(playerId);
     if (!room || (room.phase !== "racing" && room.phase !== "countdown")) return null;
     const player = room.players.get(playerId);
     if (!player) return null;
     player.state = next;
-    if ([...room.players.values()].every((p) => p.state.finished)) {
-      room.phase = "finished";
-    }
+    this.maybeFinish(room);
     return room;
+  }
+
+  maybeFinish(room: Room): boolean {
+    if (room.phase !== "racing" && room.phase !== "countdown") return false;
+    if (room.players.size === 0) return false;
+    if (![...room.players.values()].every((p) => p.state.finished)) return false;
+    room.phase = "finished";
+    room.finishedAt = Date.now();
+    this.clearCountdown(room.code);
+    return true;
   }
 
   playAgain(playerId: string): Room | null {
     const room = this.roomOf(playerId);
     if (!room) return null;
     if (room.hostId !== playerId) return room;
+    this.clearCountdown(room.code);
     room.phase = "lobby";
+    room.finishedAt = null;
     for (const p of room.players.values()) p.state = emptyState();
     return room;
   }
 
-  leave(playerId: string): Room | null {
+  leave(playerId: string): { room: Room | null; justFinished: boolean } {
     const code = this.playerRoom.get(playerId);
-    if (!code) return null;
+    if (!code) return { room: null, justFinished: false };
     const room = this.rooms.get(code);
     this.playerRoom.delete(playerId);
-    if (!room) return null;
+    if (!room) return { room: null, justFinished: false };
     room.players.delete(playerId);
-    if (room.players.size === 0 || room.phase === "finished") {
+    if (room.players.size === 0) {
+      this.clearCountdown(code);
       this.rooms.delete(code);
-      return null;
+      return { room: null, justFinished: false };
     }
     if (room.hostId === playerId) {
       const nextHost = room.players.keys().next().value as string | undefined;
@@ -164,14 +200,24 @@ export class RoomManager {
         if (p) p.host = true;
       }
     }
-    return room;
+    const justFinished = this.maybeFinish(room);
+    return { room, justFinished };
   }
 
   purgeFinished(code: string) {
     const room = this.rooms.get(code);
     if (!room || room.phase !== "finished") return;
+    this.clearCountdown(code);
     for (const id of room.players.keys()) this.playerRoom.delete(id);
     this.rooms.delete(code);
+  }
+
+  purgeIdleFinished(now = Date.now(), idleMs = FINISHED_IDLE_MS) {
+    for (const room of [...this.rooms.values()]) {
+      if (room.phase === "finished" && room.finishedAt && now - room.finishedAt >= idleMs) {
+        this.purgeFinished(room.code);
+      }
+    }
   }
 
   roomOf(playerId: string): Room | null {
@@ -185,6 +231,8 @@ export class RoomManager {
       t: Date.now(),
       cars: [...room.players.values()].map((p) => ({
         id: p.id,
+        nickname: p.nickname,
+        carId: p.carId,
         x: p.state.x,
         y: p.state.y,
         headingDeg: p.state.headingDeg,
@@ -197,7 +245,11 @@ export class RoomManager {
 
   podium(room: Room) {
     const rows = [...room.players.values()]
-      .map((p) => ({ id: p.id, nickname: p.nickname, totalMs: p.state.totalMs || 999999 }))
+      .map((p) => ({
+        id: p.id,
+        nickname: p.nickname,
+        totalMs: Number.isFinite(p.state.totalMs) ? p.state.totalMs : 999999,
+      }))
       .sort((a, b) => a.totalMs - b.totalMs)
       .map((r, i) => ({ ...r, place: i + 1 }));
     return { type: "podium" as const, rows };

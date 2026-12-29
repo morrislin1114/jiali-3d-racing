@@ -1,3 +1,5 @@
+import { lerpAngleDeg } from "./geo";
+
 export type GhostSample = {
   t: number;
   x: number;
@@ -42,7 +44,7 @@ export function sampleGhost(record: GhostRecord, t: number): GhostSample | null 
     t,
     x: a.x + (b.x - a.x) * u,
     y: a.y + (b.y - a.y) * u,
-    headingDeg: a.headingDeg + (b.headingDeg - a.headingDeg) * u,
+    headingDeg: lerpAngleDeg(a.headingDeg, b.headingDeg, u),
   };
 }
 

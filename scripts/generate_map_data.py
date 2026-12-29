@@ -241,7 +241,9 @@ def main():
         len(fb["buildings"]["features"]),
     )
     OUT_FALLBACK.write_text(
-        "/** Simplified local GeoJSON used only as offline / rate-limit fallback. */\n"
+        "/** Simplified local GeoJSON used only as offline / rate-limit fallback.\n"
+        " * Data © OpenStreetMap contributors, licensed under ODbL 1.0 (https://opendatacommons.org/licenses/odbl/1-0/)\n"
+        " */\n"
         "export const FALLBACK_ROADS = "
         + json.dumps(fb["roads"], ensure_ascii=False)
         + " as const;\n\n"

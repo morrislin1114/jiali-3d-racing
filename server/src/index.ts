@@ -3,7 +3,10 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { handleHttp } from "./http.js";
 import { parseClientMessage } from "./protocol.js";
 import { RateLimiter } from "./rateLimit.js";
+import { MAX_CONNECTIONS, MAX_PAYLOAD } from "./limits.js";
 import { newPlayerId, RoomManager, type Room } from "./rooms.js";
+
+export { MAX_CONNECTIONS, MAX_PAYLOAD };
 
 const PORT = Number(process.env.PORT || 8787);
 const rooms = new RoomManager();
@@ -16,7 +19,7 @@ const server = createServer((req, res) => {
   res.end("not found");
 });
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: MAX_PAYLOAD });
 
 function send(ws: WebSocket, payload: unknown) {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload));
@@ -36,9 +39,40 @@ function emitRoom(room: Room) {
   }
 }
 
+function finishRace(room: Room) {
+  broadcast(room, rooms.podium(room));
+}
+
+function startCountdown(room: Room) {
+  rooms.clearCountdown(room.code);
+  let n = 3;
+  const tick = () => {
+    const live = rooms.rooms.get(room.code);
+    if (!live || live.phase !== "countdown") return;
+    broadcast(live, { type: "countdown", n });
+    if (n <= 0) {
+      rooms.setRacing(live.code);
+      broadcast(live, { type: "raceStart" });
+      rooms.clearCountdown(live.code);
+      return;
+    }
+    n -= 1;
+    const handle = setTimeout(tick, 1000);
+    rooms.addCountdownTimer(live.code, handle);
+  };
+  tick();
+}
+
 wss.on("connection", (ws) => {
+  if (sockets.size >= MAX_CONNECTIONS) {
+    ws.close(1013, "server full");
+    return;
+  }
   const playerId = newPlayerId();
   sockets.set(playerId, ws);
+  ws.on("error", () => {
+    /* maxPayload and transport errors close the socket without crashing */
+  });
   send(ws, { type: "welcome", id: playerId });
 
   ws.on("message", (data) => {
@@ -70,19 +104,7 @@ wss.on("connection", (ws) => {
     if (msg.type === "start") {
       const result = rooms.start(playerId);
       if (!result.ok) return send(ws, { type: "error", message: result.reason });
-      const room = result.room;
-      let n = 3;
-      const tick = () => {
-        broadcast(room, { type: "countdown", n });
-        if (n <= 0) {
-          rooms.setRacing(room.code);
-          broadcast(room, { type: "raceStart" });
-          return;
-        }
-        n -= 1;
-        setTimeout(tick, 1000);
-      };
-      tick();
+      startCountdown(result.room);
       return;
     }
     if (msg.type === "state") {
@@ -96,10 +118,11 @@ wss.on("connection", (ws) => {
         finished: msg.finished,
         totalMs: msg.totalMs,
       });
-      if (room?.phase === "finished") {
-        broadcast(room, rooms.podium(room));
-        rooms.purgeFinished(room.code);
+      if (!room) {
+        send(ws, { type: "error", message: "狀態資料無效" });
+        return;
       }
+      if (room.phase === "finished") finishRace(room);
       return;
     }
     if (msg.type === "playAgain") {
@@ -108,20 +131,23 @@ wss.on("connection", (ws) => {
       return;
     }
     if (msg.type === "leave") {
-      const room = rooms.leave(playerId);
-      if (room) emitRoom(room);
+      const result = rooms.leave(playerId);
+      if (result.justFinished && result.room) finishRace(result.room);
+      else if (result.room) emitRoom(result.room);
     }
   });
 
   ws.on("close", () => {
-    const room = rooms.leave(playerId);
+    const result = rooms.leave(playerId);
     sockets.delete(playerId);
     limiter.clear(playerId);
-    if (room) emitRoom(room);
+    if (result.justFinished && result.room) finishRace(result.room);
+    else if (result.room) emitRoom(result.room);
   });
 });
 
 setInterval(() => {
+  rooms.purgeIdleFinished();
   for (const room of rooms.rooms.values()) {
     if (room.phase === "racing" || room.phase === "countdown") {
       broadcast(room, rooms.snapshot(room));
@@ -133,4 +159,4 @@ server.listen(PORT, () => {
   console.log(`jiali server listening on ${PORT}`);
 });
 
-export { server, rooms };
+export { server, rooms, wss };
