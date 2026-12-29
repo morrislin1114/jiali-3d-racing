@@ -231,6 +231,7 @@ let camera: FollowCameraState = createFollowCamera(createCar(track), track.origi
 let cameraGesturesBound = false;
 let basemapToastTimer = 0;
 let lastRallyKey = "";
+let mapReady: Promise<void> | null = null;
 
 function showCountdown(n: number) {
   const node = document.getElementById("countdown");
@@ -657,8 +658,17 @@ function showPodium(rows: Array<{ nickname: string; totalMs: number; place: numb
 }
 
 async function ensureMap() {
-  if (mapHandle) return;
-  mapHandle = await createRaceMap(mapEl, forceOffline);
+  if (!mapReady) {
+    mapReady = (async () => {
+      mapHandle = await createRaceMap(mapEl, forceOffline);
+      await finishMapSetup();
+    })();
+  }
+  await mapReady;
+}
+
+async function finishMapSetup() {
+  if (!mapHandle) return;
   state.usedFallback = mapHandle.usedFallback;
   threeLayer = new ThreeRaceLayer(track);
   mapHandle.map.addLayer(threeLayer.layer);

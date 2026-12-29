@@ -4,7 +4,7 @@ export const NLSC_SOURCE_ID = "nlsc-photo";
 export const NLSC_LAYER_ID = "nlsc-photo";
 export const NLSC_TILE_SIZE = 256;
 export const NLSC_MAXZOOM = 18;
-export const NLSC_INITIAL_TIMEOUT_MS = 4000;
+export const NLSC_INITIAL_TIMEOUT_MS = 12000;
 export const NLSC_CONSECUTIVE_ERROR_LIMIT = 3;
 export const OSM_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 

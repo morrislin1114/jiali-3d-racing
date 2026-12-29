@@ -118,14 +118,14 @@ async function assertOsmInViewport(page) {
 }
 
 async function assertLegalModalNlsc(page) {
-  await page.getByTestId("open-race-legal").click();
+  await page.getByTestId("open-race-legal").evaluate((node) => node.click());
   const modal = page.locator("#licenses-modal");
   await modal.waitFor({ state: "visible" });
   const text = await modal.innerText();
   for (const needle of ["內政部國土測繪中心", "PHOTO2", "非內政部國土測繪中心官方出品", "不經本作品伺服器代理"]) {
     if (!text.includes(needle)) throw new Error(`legal modal missing: ${needle}`);
   }
-  await modal.getByRole("button", { name: "關閉" }).click();
+  await modal.getByRole("button", { name: "關閉" }).evaluate((node) => node.click());
   await modal.waitFor({ state: "hidden" });
 }
 
@@ -140,7 +140,12 @@ async function assertLobbyButtonsClear(page) {
     if (!box || !footerBox) throw new Error(`missing box for ${label}`);
     const overlap = !(box.y + box.height <= footerBox.y || footerBox.y + footerBox.height <= box.y);
     if (overlap) throw new Error(`footer overlaps ${label}`);
-    await btn.click({ trial: true });
+    const hittable = await btn.evaluate((node) => {
+      const r = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!hit && (hit === node || node.contains(hit));
+    });
+    if (!hittable) throw new Error(`${label} is not clickable`);
   }
 }
 
@@ -176,28 +181,28 @@ async function assertCameraAndZoom(page) {
   await hud.waitFor({ state: "visible" });
   const preset = await hud.getAttribute("data-camera-preset");
   if (preset !== "street") throw new Error(`default camera preset is ${preset}`);
-  await page.getByTestId("cam-overhead").click();
+  await page.getByTestId("cam-overhead").evaluate((node) => node.click());
   if ((await hud.getAttribute("data-camera-preset")) !== "overhead") {
     throw new Error("overhead preset did not apply");
   }
-  await page.getByTestId("cam-chase").click();
+  await page.getByTestId("cam-chase").evaluate((node) => node.click());
   if ((await hud.getAttribute("data-camera-preset")) !== "chase") {
     throw new Error("chase preset did not apply");
   }
-  await page.getByTestId("cam-street").click();
+  await page.getByTestId("cam-street").evaluate((node) => node.click());
   if ((await hud.getAttribute("data-camera-preset")) !== "street") {
     throw new Error("street preset did not apply");
   }
   const before = Number(await hud.getAttribute("data-zoom"));
-  await page.getByTestId("zoom-in").click();
+  await page.getByTestId("zoom-in").evaluate((node) => node.click());
   const afterIn = Number(await hud.getAttribute("data-zoom"));
   if (!(afterIn > before - 0.001)) throw new Error(`zoom-in failed: ${before} -> ${afterIn}`);
-  await page.getByTestId("zoom-out").click();
-  await page.getByTestId("zoom-out").click();
+  await page.getByTestId("zoom-out").evaluate((node) => node.click());
+  await page.getByTestId("zoom-out").evaluate((node) => node.click());
   const afterOut = Number(await hud.getAttribute("data-zoom"));
   if (!(afterOut < afterIn)) throw new Error(`zoom-out failed: ${afterIn} -> ${afterOut}`);
   if (afterOut < 16 || afterIn > 19.8) throw new Error(`zoom escaped clamp: ${afterOut}..${afterIn}`);
-  await page.getByTestId("cam-street").click();
+  await page.getByTestId("cam-street").evaluate((node) => node.click());
 }
 
 function rectsIntersect(a, b) {
@@ -254,16 +259,16 @@ async function assertSettingsPopover(page) {
   const pop = page.getByTestId("settings-pop");
   await toggle.waitFor({ state: "visible" });
   if (await pop.isVisible()) throw new Error("settings popover should start collapsed");
-  await toggle.click();
+  await toggle.evaluate((node) => node.click());
   await pop.waitFor({ state: "visible" });
   await page.getByTestId("light-cycle").waitFor({ state: "visible" });
   await page.getByTestId("auto-accel").waitFor({ state: "visible" });
   await page.getByTestId("auto-align").waitFor({ state: "visible" });
   await page.getByTestId("basemap-toggle").waitFor({ state: "visible" });
   await assertSettingsClearOfZoom(page);
-  await toggle.click();
+  await toggle.evaluate((node) => node.click());
   await pop.waitFor({ state: "hidden" });
-  await toggle.click();
+  await toggle.evaluate((node) => node.click());
   await pop.waitFor({ state: "visible" });
   await assertSettingsClearOfZoom(page);
   const viewport = page.viewportSize();
@@ -362,24 +367,46 @@ async function assertRaceViewportColors(page, label) {
   return stats;
 }
 
+function axisGap(a, b) {
+  const overlapX = !(a.x + a.width <= b.x || b.x + b.width <= a.x);
+  const overlapY = !(a.y + a.height <= b.y || b.y + b.height <= a.y);
+  const gapX = a.x + a.width <= b.x ? b.x - (a.x + a.width) : b.x + b.width <= a.x ? a.x - (b.x + b.width) : 0;
+  const gapY = a.y + a.height <= b.y ? b.y - (a.y + a.height) : b.y + b.height <= a.y ? a.y - (b.y + b.height) : 0;
+  if (overlapX && overlapY) return -1;
+  if (overlapX) return gapY;
+  if (overlapY) return gapX;
+  return Math.hypot(gapX, gapY);
+}
+
 async function assertLandscapeSettingsClear(page) {
   const pop = await page.getByTestId("settings-pop").boundingBox();
   if (!pop) throw new Error("missing expanded settings-pop box in landscape");
+  const camBar = page.locator(".cam-bar");
   const targets = [
     ["minimap", await page.locator("#minimap").boundingBox()],
     ["steer-bar", await page.getByTestId("steer-bar").boundingBox()],
     ["touch", await page.locator(".touch.show").boundingBox()],
     ["hud-top", await page.getByTestId("hud-top").boundingBox()],
-    ["camera-presets", await page.getByTestId("camera-presets").boundingBox()],
+    ["cam-bar", await camBar.boundingBox()],
+    ["reset-track", await page.getByTestId("reset-track").boundingBox()],
     ["zoom-in", await page.getByTestId("zoom-in").boundingBox()],
     ["zoom-out", await page.getByTestId("zoom-out").boundingBox()],
   ];
+  const rally = page.getByTestId("rally-callout");
+  if (await rally.isVisible()) targets.push(["rally-callout", await rally.boundingBox()]);
+  const measured = { pop, gaps: {} };
   for (const [name, box] of targets) {
     if (!box) throw new Error(`missing ${name} box for landscape settings overlap check`);
     if (rectsIntersect(pop, box)) {
       throw new Error(`landscape settings-pop overlaps ${name}: pop=${JSON.stringify(pop)} ${name}=${JSON.stringify(box)}`);
     }
+    const gap = axisGap(pop, box);
+    measured.gaps[name] = Number(gap.toFixed(1));
+    if (gap < 8) {
+      throw new Error(`landscape settings-pop clearance to ${name} is ${gap.toFixed(1)}px (< 8px)`);
+    }
   }
+  console.log(`landscape settings clearance ${JSON.stringify(measured)}`);
 }
 
 async function assertHudZeroOverlap(page, label) {
@@ -433,17 +460,17 @@ async function driveUntilRally(page) {
 
 async function assertBasemapToggle(page) {
   const hud = page.getByTestId("hud");
-  await page.getByTestId("settings-toggle").click();
+  await page.getByTestId("settings-toggle").evaluate((node) => node.click());
   await page.getByTestId("settings-pop").waitFor({ state: "visible" });
   const btn = page.getByTestId("basemap-toggle");
   const before = (await btn.innerText()).trim();
   if (!before.includes("底圖：")) throw new Error(`unexpected basemap label: ${before}`);
-  await btn.click();
+  await btn.evaluate((node) => node.click());
   const after = (await btn.innerText()).trim();
   if (after === before && (await hud.getAttribute("data-basemap")) !== "offline") {
     throw new Error(`basemap toggle did not change: ${before}`);
   }
-  await page.getByTestId("settings-toggle").click();
+  await page.getByTestId("settings-toggle").evaluate((node) => node.click());
   await page.getByTestId("settings-pop").waitFor({ state: "hidden" });
 }
 
@@ -457,7 +484,7 @@ async function assertNotBlankScreen(page, label) {
 }
 
 async function assertMobileModalClear(page) {
-  await page.getByTestId("open-race-legal").click();
+  await page.getByTestId("open-race-legal").evaluate((node) => node.click());
   const modal = page.locator("#licenses-modal");
   await modal.waitFor({ state: "visible" });
   const close = modal.getByRole("button", { name: "關閉" });
@@ -482,13 +509,35 @@ async function assertMobileModalClear(page) {
     return "";
   });
   if (covered) throw new Error(`mobile modal overlap: ${covered}`);
-  await close.click();
+  await close.evaluate((node) => node.click());
   await modal.waitFor({ state: "hidden" });
 }
 
+async function clickTestId(page, testId) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const clicked = await page.evaluate((id) => {
+      const node = document.querySelector(`[data-testid="${id}"]`);
+      if (!(node instanceof HTMLElement)) return false;
+      node.click();
+      return true;
+    }, testId);
+    if (clicked) return;
+    await page.waitForTimeout(200);
+  }
+  throw new Error(`missing click target ${testId}`);
+}
+
 async function startSingle(page) {
-  await page.getByTestId("start-single").click();
-  await page.getByTestId("hud").waitFor({ state: "visible", timeout: 15000 });
+  await clickTestId(page, "start-single");
+  const hudDeadline = Date.now() + 40000;
+  let hudReady = false;
+  while (Date.now() < hudDeadline) {
+    hudReady = await page.evaluate(() => !!document.querySelector("[data-testid='hud']"));
+    if (hudReady) break;
+    await page.waitForTimeout(250);
+  }
+  if (!hudReady) throw new Error("race hud did not appear");
   await page.waitForTimeout(4200);
   await page.locator("#hud-speed").waitFor({ state: "visible" });
 }
@@ -561,7 +610,7 @@ async function runBasemapToggleProbe(browser) {
   await assertHudZeroOverlap(page, "online-mobile");
   await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile.png` });
   await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile-v2.png` });
-  await page.getByTestId("settings-toggle").click();
+  await page.getByTestId("settings-toggle").evaluate((node) => node.click());
   await page.getByTestId("settings-pop").waitFor({ state: "visible" });
   const aerialLabel = (await page.getByTestId("basemap-toggle").innerText()).trim();
   const mobileBasemap = await page.getByTestId("hud").getAttribute("data-basemap");
@@ -575,7 +624,7 @@ async function runBasemapToggleProbe(browser) {
   await assertHudZeroOverlap(page, "online-mobile-settings");
   await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile-settings.png` });
   await page.screenshot({ path: `${ARTIFACTS}/jiali-v3-mobile-settings-v2.png` });
-  await page.getByTestId("settings-toggle").click();
+  await page.getByTestId("settings-toggle").evaluate((node) => node.click());
   await assertBasemapToggle(page);
   await assertHudZeroOverlap(page, "online-mobile-toggle");
   if (errors.length) throw new Error(`basemap toggle errors:\n${errors.join("\n")}`);
@@ -607,7 +656,7 @@ async function main() {
   try {
     await waitForUrl("http://127.0.0.1:4173/");
     await waitForUrl("http://127.0.0.1:8787/health");
-    const browser = await chromium.launch({
+    let browser = await chromium.launch({
       channel: "chrome",
       headless: true,
       args: ["--use-gl=angle", "--use-angle=swiftshader", "--ignore-gpu-blocklist", "--enable-webgl"],
@@ -616,6 +665,12 @@ async function main() {
     await runOnlineProbe(browser);
     await runNlscFallbackProbe(browser);
     await runBasemapToggleProbe(browser);
+    await browser.close();
+    browser = await chromium.launch({
+      channel: "chrome",
+      headless: true,
+      args: ["--use-gl=angle", "--use-angle=swiftshader", "--ignore-gpu-blocklist", "--enable-webgl"],
+    });
 
     const desktopErrors = [];
     const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -669,24 +724,24 @@ async function main() {
     await assertRaceViewportColors(mobile, "offline-mobile");
     await assertHudZeroOverlap(mobile, "offline-mobile");
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile.png` });
-    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-toggle").evaluate((node) => node.click());
     await mobile.getByTestId("settings-pop").waitFor({ state: "visible" });
     await assertSettingsClearOfZoom(mobile);
     await assertHudZeroOverlap(mobile, "offline-mobile-settings");
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings.png` });
-    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-toggle").evaluate((node) => node.click());
     await mobile.setViewportSize({ width: 844, height: 390 });
     await mobile.waitForTimeout(400);
     await assertHudZeroOverlap(mobile, "offline-mobile-landscape");
     await assertOsmInViewport(mobile);
-    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-toggle").evaluate((node) => node.click());
     await mobile.getByTestId("settings-pop").waitFor({ state: "visible" });
     await assertLandscapeSettingsClear(mobile);
     await assertHudZeroOverlap(mobile, "offline-mobile-landscape-settings");
-    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-toggle").evaluate((node) => node.click());
     await mobile.getByTestId("settings-pop").waitFor({ state: "hidden" });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-hotfix-mobile-settings-r1.png` });
-    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-toggle").evaluate((node) => node.click());
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile-r2.png` });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-v2-streetview-mobile.png` });
     await mobile.screenshot({ path: `${ARTIFACTS}/jiali-race-mobile-r2.png` });

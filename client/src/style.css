@@ -480,19 +480,20 @@ body.modal-open .basemap-toast {
 
 @media (max-height: 460px) {
   .settings-pop {
-    top: 96px;
-    left: 8px;
-    right: auto;
+    top: 68px;
+    right: 64px;
+    left: auto;
     display: grid;
     grid-template-columns: repeat(2, auto);
-    gap: 3px;
+    gap: 2px;
     min-width: 0;
+    max-height: 76px;
     padding: 4px;
   }
   .settings-pop button {
-    padding: 3px 6px;
+    padding: 2px 6px;
     font-size: 11px;
-    min-height: 24px;
-    line-height: 1.15;
+    min-height: 20px;
+    line-height: 1.1;
   }
 }

@@ -25,7 +25,7 @@ import {
 
 setWorkerUrl(workerUrl);
 
-const LOAD_TIMEOUT_MS = 4500;
+const LOAD_TIMEOUT_MS = 20000;
 
 export type MapHandle = {
   map: MapLibreMap;
