@@ -14,7 +14,7 @@ html, body, #app { margin: 0; height: 100%; background: var(--bg); color: var(--
 button, input { font: inherit; }
 button { cursor: pointer; }
 
-#map { position: absolute; inset: 0; }
+#map { position: absolute; inset: 0; touch-action: none; }
 .hidden { display: none !important; }
 
 .home, .lobby, .overlay-panel {
@@ -85,6 +85,13 @@ input[type="text"] {
   z-index: 8;
 }
 .legal-footer a { color: #9ad7ff; }
+.streetview-link {
+  display: inline-block;
+  margin: 8px 0 4px;
+  color: #d7f1ff;
+  text-decoration: underline;
+  font-size: 14px;
+}
 .rating {
   display: inline-block;
   border: 1px solid var(--gold);
@@ -118,15 +125,31 @@ input[type="text"] {
 .hud-top, .hud-bottom, .minimap, .touch, .race-tools, .banner, .hud .legal-footer {
   pointer-events: auto;
 }
-.hud-top {
+.hud-stack {
   position: absolute;
   top: 10px;
   left: 10px;
   right: 10px;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 8;
+}
+.hud-top {
+  position: relative;
+  display: flex;
   justify-content: flex-start;
   gap: 8px;
   flex-wrap: wrap;
+  pointer-events: auto;
+}
+.cam-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
 }
 .stat {
   background: var(--panel);
@@ -153,6 +176,7 @@ input[type="text"] {
   background: #081018cc;
   border-radius: 12px;
   border: 1px solid #ffffff22;
+  z-index: 3;
 }
 
 .race-tools {
@@ -162,14 +186,34 @@ input[type="text"] {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  max-width: calc(100% - 160px);
+  z-index: 8;
 }
-.race-tools button, .hud-top button {
+.race-tools button, .hud-top button, .cam-bar button, .zoom-btns button {
   background: var(--panel);
   color: var(--text);
   border: 1px solid #ffffff22;
   border-radius: 10px;
   padding: 8px 10px;
 }
+.cam-bar {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  pointer-events: auto;
+  max-width: calc(100% - 70px);
+}
+.cam-bar button.active { outline: 2px solid var(--gold); }
+.zoom-btns {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+  margin-left: auto;
+}
+.zoom-btns button { width: 42px; height: 42px; font-size: 22px; padding: 0; }
 
 .touch {
   position: absolute;
@@ -180,6 +224,7 @@ input[type="text"] {
   justify-content: space-between;
   padding: 8px 8px 6px;
   gap: 8px;
+  z-index: 4;
 }
 .touch.show { display: flex; }
 .touch button {
@@ -191,7 +236,51 @@ input[type="text"] {
   color: white;
   font-size: 16px;
 }
+.touch.buttons-lg button[data-touch="left"],
+.touch.buttons-lg button[data-touch="right"] {
+  width: 84px;
+  height: 72px;
+  font-size: 18px;
+}
 .touch .cluster { display: flex; gap: 8px; }
+.steer-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 108px;
+  height: 52px;
+  border-radius: 16px;
+  background: #123044dd;
+  border: 1px solid #ffffff33;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: #d7e6ef;
+  font-size: 13px;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 5;
+}
+.steer-bar.show { display: flex; }
+.steer-knob {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  margin-left: -20px;
+  border-radius: 50%;
+  background: #f2c14e;
+  box-shadow: 0 2px 8px #0008;
+}
+body.modal-open .touch,
+body.modal-open .steer-bar,
+body.modal-open .race-tools,
+body.modal-open .cam-bar,
+body.modal-open .zoom-btns {
+  visibility: hidden;
+  pointer-events: none;
+}
 
 .countdown {
   position: absolute;
@@ -207,15 +296,18 @@ input[type="text"] {
 .legal-footer a { color: #9ad7ff; }
 
 .modal {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  background: #0008;
-  z-index: 12;
+  background: #000c;
+  z-index: 80;
   display: grid;
   place-items: center;
   padding: 16px;
+  pointer-events: auto;
 }
-.modal .card { max-width: 640px; max-height: 80vh; overflow: auto; }
+.modal .card { max-width: 640px; max-height: 80vh; overflow: auto; color: #f7f4ea; }
+.modal a { color: #d4f3ff; text-decoration: underline; }
+.modal .primary { color: #f7f4ea; }
 
 .banner {
   position: absolute;
@@ -240,12 +332,13 @@ input[type="text"] {
   .cars { grid-template-columns: 1fr; }
   .hud-top { flex-wrap: wrap; }
   .stat b { font-size: 18px; }
-  .minimap { width: 96px; height: 96px; bottom: 120px; }
-  .race-tools { bottom: 120px; }
+  .minimap { width: 96px; height: 96px; bottom: 176px; }
+  .race-tools { bottom: 176px; max-width: calc(100% - 120px); }
   .legal-footer { font-size: 11px; }
   .hud .legal-footer { height: 32px; max-height: 32px; font-size: 10px; }
   .touch { bottom: 40px; }
-  .minimap { bottom: 120px; }
-  .race-tools { bottom: 120px; }
   .touch button { width: 58px; height: 58px; font-size: 14px; }
+  .cam-bar { max-width: calc(100% - 64px); }
+  .steer-bar { bottom: 108px; }
+  .race-tools { bottom: 176px; }
 }

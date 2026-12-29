@@ -1,7 +1,7 @@
 const PROFANITY = ["fuck", "shit", "bitch", "幹你", "操你", "靠北", "白痴", "智障", "去死"];
 const XSS_RE = /[<>&"'`\\]/;
 const STRIP_RE = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
-const SEP_RE = /[\s.\-_()＋+]/g;
+const SEP_RE = /[\s.\-_()＋+,/]/g;
 
 export function stripNicknameNoise(raw: string): string {
   return raw.replace(STRIP_RE, "");

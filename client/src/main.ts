@@ -1,7 +1,17 @@
 import "./style.css";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { CARS, carById, type CarId } from "./game/cars";
-import { toLngLat } from "./game/geo";
+import {
+  applyCameraPreset,
+  CAMERA_PRESETS,
+  createFollowCamera,
+  DEFAULT_CAMERA_PRESET,
+  effectiveCameraZoom,
+  nudgeCameraZoom,
+  stepFollowCamera,
+  type CameraPresetId,
+  type FollowCameraState,
+} from "./game/camera";
 import { createRecorder, loadGhost, sampleGhost, saveGhostIfBest, type GhostRecord } from "./game/ghost";
 import { nicknameWarning, sanitizeNickname } from "./game/nickname";
 import {
@@ -21,13 +31,14 @@ import {
 } from "./game/track";
 import { createStateSender } from "./game/finishSend";
 import { GameAudio } from "./audio/sfx";
+import { bindCameraGestures } from "./input/cameraInput";
 import { InputController } from "./input/controls";
 import { applySky, createRaceMap } from "./map/createMap";
 import { LIGHTS, nextLight, type LightPreset } from "./map/lighting";
 import { ThreeRaceLayer } from "./map/threeLayer";
 import { MultiplayerClient, type LobbyPlayer } from "./net/client";
 import { el, setText } from "./ui/dom";
-import { DISCLAIMERS, osmAttributionText } from "./ui/legal";
+import { DISCLAIMERS, osmAttributionText, STREETVIEW_LINK_TEXT, STREETVIEW_URL } from "./ui/legal";
 import { drawMinimap } from "./ui/minimap";
 
 const track = buildTrack();
@@ -56,6 +67,7 @@ const state = {
   recorder: createRecorder(),
   finished: false,
   usedFallback: forceOffline,
+  cameraPreset: DEFAULT_CAMERA_PRESET as CameraPresetId,
 };
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -76,7 +88,7 @@ function raceLegalFooter() {
   osm.textContent = osmAttributionText();
   const sep2 = document.createTextNode("｜");
   const more = el("button", { class: "race-legal-link", text: "免責・授權・下架", "data-testid": "open-race-legal" });
-  more.addEventListener("click", () => document.getElementById("licenses-modal")?.classList.remove("hidden"));
+  more.addEventListener("click", () => openLicenses());
   footer.append(rating, sep1, osm, sep2, more);
   return footer;
 }
@@ -106,8 +118,25 @@ function legalFooter() {
   return footer;
 }
 
+function streetViewLink() {
+  const a = el("a", {
+    class: "streetview-link",
+    href: STREETVIEW_URL,
+    target: "_blank",
+    rel: "noopener noreferrer",
+    "data-testid": "streetview-link",
+  });
+  a.textContent = STREETVIEW_LINK_TEXT;
+  return a;
+}
+
+function setModalOpen(open: boolean) {
+  document.body.classList.toggle("modal-open", open);
+}
+
 function openLicenses() {
   document.getElementById("licenses-modal")?.classList.remove("hidden");
+  setModalOpen(true);
 }
 
 function licensesModal() {
@@ -148,9 +177,18 @@ function licensesModal() {
   contact.append(contactLink);
   card.append(contact);
   const close = el("button", { class: "primary", text: "關閉" });
-  close.addEventListener("click", () => modal.classList.add("hidden"));
+  close.addEventListener("click", () => {
+    modal.classList.add("hidden");
+    setModalOpen(false);
+  });
   card.append(close);
   modal.append(card);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) {
+      modal.classList.add("hidden");
+      setModalOpen(false);
+    }
+  });
   return modal;
 }
 
@@ -162,6 +200,8 @@ let threeLayer: ThreeRaceLayer | null = null;
 let mapHandle: Awaited<ReturnType<typeof createRaceMap>> | null = null;
 let lastTs = 0;
 let raceStarted = false;
+let camera: FollowCameraState = createFollowCamera(createCar(track), track.origin);
+let cameraGesturesBound = false;
 
 function showCountdown(n: number) {
   const node = document.getElementById("countdown");
@@ -236,6 +276,7 @@ const mp = new MultiplayerClient({
             nitro: 0,
             drifting: false,
             boosting: false,
+            steerCurrent: 0,
           },
           lap: c.lap,
         };
@@ -312,6 +353,7 @@ function renderHome() {
   const about = el("button", { class: "ghost", text: "關於 / 授權", "data-testid": "open-licenses" });
   about.addEventListener("click", () => openLicenses());
   modes.append(el("div", { class: "row" }, [sp, create, joinCode, join, about]));
+  modes.append(streetViewLink());
   modes.append(netStatus);
   inner.append(modes);
   home.append(inner, legalFooter());
@@ -356,13 +398,15 @@ function renderLobby(room: { code: string; hostId: string; players: LobbyPlayer[
   } else {
     inner.append(el("p", { text: "等待房主開始…" }));
   }
+  inner.append(streetViewLink());
   lobby.append(inner, legalFooter());
-  ui.append(lobby);
+  ui.append(lobby, licensesModal());
 }
 
 function hud() {
   const root = el("div", { class: "hud", "data-testid": "hud" });
-  const top = el("div", { class: "hud-top" });
+  const stack = el("div", { class: "hud-stack" });
+  const top = el("div", { class: "hud-top", "data-testid": "hud-top" });
   const speed = el("div", { class: "stat" });
   speed.append(el("span", { text: "速度 km/h" }), el("b", { id: "hud-speed", text: "0" }));
   const lap = el("div", { class: "stat" });
@@ -388,17 +432,61 @@ function hud() {
     state.light = nextLight(state.light);
     lightBtn.textContent = LIGHTS[state.light].label;
     threeLayer?.applyLight(state.light);
-    if (mapHandle) applySky(mapHandle.map, LIGHTS[state.light].sky);
+    if (mapHandle) applySky(mapHandle.map, state.light);
   });
   const auto = el("button", { id: "auto-btn", text: input.autoAccel ? "自動加速：開" : "自動加速：關" });
   auto.addEventListener("click", () => {
     input.autoAccel = !input.autoAccel;
     auto.textContent = input.autoAccel ? "自動加速：開" : "自動加速：關";
   });
-  tools.append(lightBtn, auto);
+  const align = el("button", {
+    id: "align-btn",
+    "data-testid": "auto-align",
+    text: input.autoAlign ? "彎道輔助：開" : "彎道輔助：關",
+  });
+  align.addEventListener("click", () => {
+    input.autoAlign = !input.autoAlign;
+    align.textContent = input.autoAlign ? "彎道輔助：開" : "彎道輔助：關";
+  });
+  const resetBtn = el("button", { id: "reset-btn", "data-testid": "reset-track", text: "回賽道" });
+  resetBtn.addEventListener("click", () => input.queueReset());
+  tools.append(lightBtn, auto, align, resetBtn);
+
+  const camBar = el("div", { class: "cam-bar", "data-testid": "camera-presets" });
+  (["overhead", "chase", "street"] as CameraPresetId[]).forEach((id) => {
+    const preset = CAMERA_PRESETS[id];
+    const btn = el("button", {
+      "data-testid": `cam-${id}`,
+      text: preset.label,
+      class: camera.presetId === id ? "active" : "",
+    });
+    btn.addEventListener("click", () => {
+      camera = applyCameraPreset(camera, id);
+      state.cameraPreset = id;
+      syncCameraHud();
+    });
+    camBar.append(btn);
+  });
+  const zoomBtns = el("div", { class: "zoom-btns" });
+  const zoomIn = el("button", { "data-testid": "zoom-in", text: "＋" });
+  const zoomOut = el("button", { "data-testid": "zoom-out", text: "－" });
+  zoomIn.addEventListener("click", () => {
+    camera = nudgeCameraZoom(camera, 0.25);
+    syncCameraHud();
+  });
+  zoomOut.addEventListener("click", () => {
+    camera = nudgeCameraZoom(camera, -0.25);
+    syncCameraHud();
+  });
+  zoomBtns.append(zoomIn, zoomOut);
+  const camRow = el("div", { class: "cam-row" });
+  camRow.append(camBar, zoomBtns);
+  stack.append(top, camRow);
+
   const canvas = el("canvas", { class: "minimap", id: "minimap", width: "132", height: "132" }) as HTMLCanvasElement;
-  const touch = el("div", { class: `touch${input.isTouch ? " show" : ""}`, id: "touch" });
-  const left = el("div", { class: "cluster" });
+  const touchClass = `touch${input.isTouch ? " show" : ""}${input.steerMode === "buttons" ? " buttons-lg" : ""}`;
+  const touch = el("div", { class: touchClass, id: "touch" });
+  const left = el("div", { class: "cluster steer-buttons" });
   left.append(
     el("button", { "data-touch": "left", text: "左" }),
     el("button", { "data-touch": "right", text: "右" }),
@@ -410,11 +498,48 @@ function hud() {
     el("button", { "data-touch": "brake", text: "煞車" }),
   );
   touch.append(left, right);
+  const steerBar = el("div", {
+    class: `steer-bar${input.isTouch && input.steerMode === "slide" ? " show" : ""}`,
+    id: "steer-bar",
+    "data-testid": "steer-bar",
+  });
+  steerBar.append(el("span", { text: "滑動方向盤" }), el("div", { class: "steer-knob" }));
+  const modeBtn = el("button", {
+    id: "steer-mode-btn",
+    "data-testid": "steer-mode",
+    text: input.steerMode === "slide" ? "滑動方向盤" : "加大左右按鍵",
+  });
+  modeBtn.addEventListener("click", () => {
+    input.steerMode = input.steerMode === "slide" ? "buttons" : "slide";
+    input.analogSteer = 0;
+    modeBtn.textContent = input.steerMode === "slide" ? "滑動方向盤" : "加大左右按鍵";
+    steerBar.classList.toggle("show", input.isTouch && input.steerMode === "slide");
+    touch.classList.toggle("buttons-lg", input.steerMode === "buttons");
+    left.style.display = input.steerMode === "slide" && input.isTouch ? "none" : "flex";
+  });
+  if (input.isTouch) tools.append(modeBtn);
+  if (input.steerMode === "slide" && input.isTouch) left.style.display = "none";
+
   const count = el("div", { class: "countdown hidden", id: "countdown" });
   const banner = el("div", { class: "banner hidden", id: "banner" });
-  root.append(top, tools, canvas, touch, count, banner, raceLegalFooter(), licensesModal());
+  root.dataset.cameraPreset = camera.presetId;
+  root.dataset.zoom = camera.zoom.toFixed(2);
+  root.dataset.pitch = camera.pitch.toFixed(1);
+  root.append(stack, tools, canvas, touch, steerBar, count, banner, raceLegalFooter());
   input.bindTouch(touch);
+  input.bindAnalog(steerBar);
   return root;
+}
+
+function syncCameraHud() {
+  const hud = document.querySelector<HTMLElement>("[data-testid='hud']");
+  if (!hud) return;
+  hud.dataset.cameraPreset = camera.presetId;
+  hud.dataset.zoom = camera.zoom.toFixed(2);
+  hud.dataset.pitch = camera.pitch.toFixed(1);
+  hud.querySelectorAll<HTMLButtonElement>("[data-testid^='cam-']").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.testid === `cam-${camera.presetId}`);
+  });
 }
 
 function showPodium(rows: Array<{ nickname: string; totalMs: number; place: number }>) {
@@ -434,6 +559,7 @@ function showPodium(rows: Array<{ nickname: string; totalMs: number; place: numb
     else mp.playAgain();
   });
   banner.append(again);
+  banner.append(streetViewLink());
 }
 
 async function ensureMap() {
@@ -442,7 +568,18 @@ async function ensureMap() {
   state.usedFallback = mapHandle.usedFallback;
   threeLayer = new ThreeRaceLayer(track);
   mapHandle.map.addLayer(threeLayer.layer);
-  applySky(mapHandle.map, LIGHTS.day.sky);
+  applySky(mapHandle.map, state.light);
+  if (!cameraGesturesBound) {
+    bindCameraGestures(
+      mapEl,
+      () => camera,
+      (next) => {
+        camera = next;
+        syncCameraHud();
+      },
+    );
+    cameraGesturesBound = true;
+  }
 }
 
 async function startSingle() {
@@ -463,7 +600,9 @@ function beginRace(withCountdown: boolean) {
   state.startedAt = performance.now();
   state.lapStartedAt = state.startedAt;
   stateSender.reset();
-  ui.replaceChildren(hud());
+  camera = createFollowCamera(state.car, track.origin, state.cameraPreset);
+  threeLayer?.clearRaceFx();
+  ui.replaceChildren(hud(), licensesModal());
   if (withCountdown) {
     state.countdown = 3;
     const tick = () => {
@@ -512,17 +651,18 @@ function updateHud(now: number) {
   }
 }
 
-function followCamera() {
+function followCamera(dt: number) {
   if (!mapHandle) return;
-  const ll = toLngLat(track.origin, state.car);
-  const back = 0.00028;
-  const rad = (state.car.headingDeg * Math.PI) / 180;
+  camera = stepFollowCamera(camera, state.car, track.origin, dt);
+  const street = camera.presetId === "street";
   mapHandle.map.jumpTo({
-    center: [ll.lng - Math.sin(rad) * back, ll.lat - Math.cos(rad) * back],
-    bearing: state.car.headingDeg,
-    pitch: 64,
-    zoom: 17.7,
+    center: [camera.lng, camera.lat],
+    bearing: camera.bearing,
+    pitch: camera.pitch,
+    zoom: effectiveCameraZoom(camera),
+    padding: street ? { top: 20, bottom: 240, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
   });
+  syncCameraHud();
 }
 
 function loop(ts: number) {
@@ -537,7 +677,7 @@ function loop(ts: number) {
   if (raceStarted && !state.finished) {
     const controls = input.read();
     const prevLap = state.lap.lap;
-    state.car = stepCar(track, state.car, controls, dt);
+    state.car = stepCar(track, state.car, controls, dt, { autoAlign: input.autoAlign });
     if (!isShortcutAttempt(track, state.lap, state.car)) {
       state.lap = updateLapState(track, state.lap, state.car);
     }
@@ -572,6 +712,7 @@ function loop(ts: number) {
     headingDeg: number;
     ghost?: boolean;
     boosting?: boolean;
+    drifting?: boolean;
   }> = [
     {
       id: "me",
@@ -580,6 +721,7 @@ function loop(ts: number) {
       y: state.car.y,
       headingDeg: state.car.headingDeg,
       boosting: state.car.boosting,
+      drifting: state.car.drifting,
     },
   ];
   const renderTime = Date.now() - 100;
@@ -600,7 +742,7 @@ function loop(ts: number) {
   threeLayer.syncCars(poses);
   threeLayer.setActiveCheckpoint(state.lap.nextCheckpoint);
   audio.setEngine(state.car.speed, state.car.boosting, raceStarted && !state.finished);
-  followCamera();
+  followCamera(dt);
   updateHud(ts);
 }
 

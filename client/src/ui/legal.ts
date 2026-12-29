@@ -15,3 +15,9 @@ export const DISCLAIMERS = {
 export function osmAttributionText(): string {
   return "© OpenStreetMap contributors (ODbL 1.0)";
 }
+
+/** External Street View viewpoint near 中山路 / 金唐殿 area. Opens a third-party site. */
+export const STREETVIEW_URL =
+  "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=23.16119,120.17655";
+
+export const STREETVIEW_LINK_TEXT = "前往 Google Maps 查看真實佳里街景（另開外部網站）";

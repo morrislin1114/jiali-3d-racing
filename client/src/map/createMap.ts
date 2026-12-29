@@ -2,6 +2,8 @@ import { Map as MapLibreMap, setWorkerUrl, type StyleSpecification } from "mapli
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { createFallbackStyle } from "./fallbackStyle";
 import { TRACK } from "../game/trackData";
+import { CAMERA_PRESETS, DEFAULT_CAMERA_PRESET } from "../game/camera";
+import { LIGHTS, type LightPreset } from "./lighting";
 
 setWorkerUrl(workerUrl);
 
@@ -34,6 +36,7 @@ function ensure3dBuildings(map: MapLibreMap) {
 
 export async function createRaceMap(container: HTMLElement, forceOffline: boolean): Promise<MapHandle> {
   const start = { lng: TRACK.start.lng, lat: TRACK.start.lat };
+  const preset = CAMERA_PRESETS[DEFAULT_CAMERA_PRESET];
   let usedFallback = forceOffline;
   const style: string | StyleSpecification = forceOffline ? createFallbackStyle() : ONLINE_STYLE;
 
@@ -41,10 +44,10 @@ export async function createRaceMap(container: HTMLElement, forceOffline: boolea
     container,
     style,
     center: [start.lng, start.lat],
-    zoom: 17.7,
-    pitch: 64,
+    zoom: preset.zoom,
+    pitch: preset.pitch,
     bearing: TRACK.start.headingDeg,
-    maxPitch: 75,
+    maxPitch: 82,
     attributionControl: false,
     canvasContextAttributes: { antialias: true },
   });
@@ -87,13 +90,32 @@ export async function createRaceMap(container: HTMLElement, forceOffline: boolea
   map.keyboard.disable();
   map.doubleClickZoom.disable();
   map.touchZoomRotate.disable();
+  applySky(map, "day");
 
   return { map, usedFallback };
 }
 
-export function applySky(map: MapLibreMap, color: string) {
+export function applySky(map: MapLibreMap, preset: LightPreset | string) {
+  const look = typeof preset === "string" && preset in LIGHTS ? LIGHTS[preset as LightPreset] : LIGHTS.day;
   const canvas = map.getCanvas();
-  canvas.style.background = color;
+  const gradient =
+    look.id === "night"
+      ? `radial-gradient(1px 1px at 12% 18%, #fff8, transparent), radial-gradient(1px 1px at 72% 22%, #fff6, transparent), radial-gradient(1.5px 1.5px at 44% 12%, #fff7, transparent), linear-gradient(180deg, ${look.sky} 0%, ${look.horizon} 62%, ${look.fogCss} 100%)`
+      : `linear-gradient(180deg, ${look.sky} 0%, ${look.horizon} 58%, ${look.fogCss} 100%)`;
+  canvas.style.background = "transparent";
   const el = map.getContainer();
-  el.style.background = color;
+  el.style.background = gradient;
+  try {
+    map.setSky({
+      "sky-color": look.sky,
+      "horizon-color": look.horizon,
+      "fog-color": look.fogCss,
+      "sky-horizon-blend": 0.72,
+      "horizon-fog-blend": 0.58,
+      "fog-ground-blend": 0.42,
+      "atmosphere-blend": look.id === "night" ? 0.18 : 0.85,
+    });
+  } catch {
+    /* sky is experimental; CSS gradient remains as fallback */
+  }
 }
