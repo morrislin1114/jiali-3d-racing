@@ -30,7 +30,7 @@ export function createFallbackStyle(): StyleSpecification {
       {
         id: "bg",
         type: "background",
-        paint: { "background-color": "#d9cbb3" },
+        paint: { "background-color": "#c4b8a4" },
       },
       {
         id: "parks",
@@ -52,7 +52,7 @@ export function createFallbackStyle(): StyleSpecification {
         type: "line",
         source: "roads",
         paint: {
-          "line-color": "#f4efe6",
+          "line-color": "#4a4e54",
           "line-width": ["interpolate", ["linear"], ["zoom"], 14, 2.5, 18, 11],
         },
       },
@@ -72,9 +72,9 @@ export function createFallbackStyle(): StyleSpecification {
         type: "line",
         source: "track",
         paint: {
-          "line-color": "#f2c14e",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 14, 3, 18, 8],
-          "line-opacity": 0.9,
+          "line-color": "#2f3338",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 14, 10, 18, 28],
+          "line-opacity": 0.98,
         },
       },
     ],

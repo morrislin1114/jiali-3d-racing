@@ -17,8 +17,40 @@ import {
   createSugarWarehouse,
   createTemple,
 } from "./models";
+import { buildStreetscape, type StreetscapeHandle } from "./streetscape";
 import type { CarId } from "../game/cars";
 import type { TrackRuntime } from "../game/track";
+
+function paintSkyDome(scene: THREE.Scene, sky: string, horizon: string, fog: string) {
+  const dome = scene.getObjectByName("skyDome") as THREE.Mesh | undefined;
+  const material = dome?.material as THREE.MeshBasicMaterial | undefined;
+  const map = material?.map as THREE.CanvasTexture | undefined;
+  const canvas = map?.image as HTMLCanvasElement | undefined;
+  const ctx = canvas?.getContext("2d");
+  if (!ctx || !map || !canvas) return;
+  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  g.addColorStop(0, sky);
+  g.addColorStop(0.55, horizon);
+  g.addColorStop(1, fog);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  map.needsUpdate = true;
+}
+
+function createSkyDome(): THREE.Mesh {
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 256;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(2600, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }),
+  );
+  mesh.name = "skyDome";
+  mesh.frustumCulled = false;
+  return mesh;
+}
 
 function disposeObject(obj: THREE.Object3D) {
   obj.traverse((child) => {
@@ -44,6 +76,12 @@ export class ThreeRaceLayer {
     0,
   );
   private ready = false;
+  private street: StreetscapeHandle | null = null;
+  private smoke: THREE.Points | null = null;
+  private smokeLife: Float32Array = new Float32Array(48);
+  private skids: THREE.Mesh[] = [];
+  private skidIndex = 0;
+  private lastSkid = { x: 0, y: 0 };
 
   constructor(private track: TrackRuntime) {
     this.layer = {
@@ -77,6 +115,8 @@ export class ThreeRaceLayer {
   }
 
   private buildWorld() {
+    this.scene.add(createSkyDome());
+    this.street = buildStreetscape(this.scene, this.track);
     const temple = createTemple();
     this.addAt(temple, TRACK.landmarks.temple.lng, TRACK.landmarks.temple.lat, 10);
     const mill = createSugarWarehouse();
@@ -107,6 +147,30 @@ export class ThreeRaceLayer {
       right.rotation.y = (-n.headingDeg * Math.PI) / 180;
       this.scene.add(left, right);
     }
+
+    const smokeGeo = new THREE.BufferGeometry();
+    const smokePos = new Float32Array(48 * 3);
+    smokeGeo.setAttribute("position", new THREE.BufferAttribute(smokePos, 3));
+    this.smoke = new THREE.Points(
+      smokeGeo,
+      new THREE.PointsMaterial({
+        color: 0xd8d8d8,
+        size: 1.6,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      }),
+    );
+    this.scene.add(this.smoke);
+
+    const skidMat = new THREE.MeshBasicMaterial({ color: 0x1a1a1a, transparent: true, opacity: 0.38 });
+    for (let i = 0; i < 64; i++) {
+      const mark = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 1.4), skidMat);
+      mark.rotation.x = -Math.PI / 2;
+      mark.visible = false;
+      this.skids.push(mark);
+      this.scene.add(mark);
+    }
   }
 
   applyLight(preset: LightPreset) {
@@ -119,8 +183,10 @@ export class ThreeRaceLayer {
     sun.position.set(40, 80, 20);
     this.scene.add(amb, hemi, sun);
     this.lights.push(amb, hemi, sun);
-    this.scene.fog = new THREE.Fog(look.fog, 80, 420);
+    this.scene.fog = new THREE.Fog(look.fog, 70, 380);
     if (this.renderer) this.renderer.toneMappingExposure = look.exposure;
+    this.street?.applyLampGlow(look.lampGlow);
+    paintSkyDome(this.scene, look.sky, look.horizon, look.fogCss);
   }
 
   syncCars(
@@ -132,6 +198,7 @@ export class ThreeRaceLayer {
       headingDeg: number;
       ghost?: boolean;
       boosting?: boolean;
+      drifting?: boolean;
     }>,
   ) {
     const seen = new Set<string>();
@@ -147,12 +214,48 @@ export class ThreeRaceLayer {
       mesh.rotation.y = (-p.headingDeg * Math.PI) / 180;
       const glow = mesh.getObjectByName("nitroGlow") as THREE.PointLight | undefined;
       if (glow) glow.intensity = p.boosting ? 2.4 : 0;
+      const flame = mesh.getObjectByName("nitroFlame");
+      if (flame) flame.visible = !!p.boosting;
+      if (p.id === "me") this.updateFx(p);
     }
     for (const [id, mesh] of this.cars) {
       if (!seen.has(id)) {
         this.scene.remove(mesh);
         disposeObject(mesh);
         this.cars.delete(id);
+      }
+    }
+  }
+
+  private updateFx(p: { x: number; y: number; headingDeg: number; drifting?: boolean }) {
+    if (this.smoke) {
+      const attr = this.smoke.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < this.smokeLife.length; i++) {
+        this.smokeLife[i] = Math.max(0, this.smokeLife[i] - 0.035);
+        const ix = i * 3;
+        attr.array[ix + 1] = (attr.array[ix + 1] as number) + 0.04;
+        if (this.smokeLife[i] <= 0) attr.array[ix + 1] = -20;
+      }
+      if (p.drifting) {
+        const slot = this.smokeLife.findIndex((v) => v <= 0);
+        if (slot >= 0) {
+          this.smokeLife[slot] = 1;
+          attr.array[slot * 3] = p.x + (Math.random() - 0.5) * 1.4;
+          attr.array[slot * 3 + 1] = 0.3;
+          attr.array[slot * 3 + 2] = -p.y + (Math.random() - 0.5) * 1.4;
+        }
+      }
+      attr.needsUpdate = true;
+    }
+    if (p.drifting) {
+      const moved = Math.hypot(p.x - this.lastSkid.x, p.y - this.lastSkid.y);
+      if (moved > 1.1) {
+        const mark = this.skids[this.skidIndex % this.skids.length];
+        mark.visible = true;
+        mark.position.set(p.x, 0.05, -p.y);
+        mark.rotation.z = (-p.headingDeg * Math.PI) / 180;
+        this.skidIndex += 1;
+        this.lastSkid = { x: p.x, y: p.y };
       }
     }
   }

@@ -1,14 +1,21 @@
 import { emptyControls, type Controls } from "../game/physics";
 
+export type SteerMode = "slide" | "buttons";
+
 export class InputController {
   autoAccel = false;
+  autoAlign = true;
+  steerMode: SteerMode = "buttons";
+  analogSteer = 0;
   private keys = new Set<string>();
   private touch = { left: false, right: false, drift: false, nitro: false, brake: false };
+  private resetQueued = false;
   readonly isTouch: boolean;
 
   constructor() {
     this.isTouch = window.matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
     this.autoAccel = this.isTouch;
+    this.steerMode = this.isTouch ? "slide" : "buttons";
     window.addEventListener("keydown", (e) => {
       this.keys.add(e.key.toLowerCase());
       if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(e.key.toLowerCase()) || e.key === " ") {
@@ -39,7 +46,51 @@ export class InputController {
     });
   }
 
+  bindAnalog(bar: HTMLElement) {
+    let activeId: number | null = null;
+    const apply = (clientX: number) => {
+      const rect = bar.getBoundingClientRect();
+      const mid = rect.left + rect.width / 2;
+      const half = Math.max(24, rect.width / 2);
+      this.analogSteer = Math.max(-1, Math.min(1, (clientX - mid) / half));
+      const knob = bar.querySelector<HTMLElement>(".steer-knob");
+      if (knob) knob.style.left = `${50 + this.analogSteer * 46}%`;
+    };
+    const clear = () => {
+      activeId = null;
+      this.analogSteer = 0;
+      const knob = bar.querySelector<HTMLElement>(".steer-knob");
+      if (knob) knob.style.left = "50%";
+    };
+    bar.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      activeId = e.pointerId;
+      bar.setPointerCapture(e.pointerId);
+      apply(e.clientX);
+    });
+    bar.addEventListener("pointermove", (e) => {
+      if (activeId !== e.pointerId) return;
+      e.preventDefault();
+      apply(e.clientX);
+    });
+    const end = (e: PointerEvent) => {
+      if (activeId !== e.pointerId) return;
+      e.preventDefault();
+      clear();
+    };
+    bar.addEventListener("pointerup", end);
+    bar.addEventListener("pointercancel", end);
+  }
+
+  queueReset() {
+    this.resetQueued = true;
+  }
+
   consumeReset(): boolean {
+    if (this.resetQueued) {
+      this.resetQueued = false;
+      return true;
+    }
     if (this.keys.has("r")) {
       this.keys.delete("r");
       return true;
@@ -55,7 +106,12 @@ export class InputController {
     const right = this.keys.has("d") || this.keys.has("arrowright") || this.touch.right;
     c.throttle = up || this.autoAccel ? 1 : 0;
     c.brake = down ? 1 : 0;
-    c.steer = (right ? 1 : 0) - (left ? 1 : 0);
+    const keySteer = (right ? 1 : 0) - (left ? 1 : 0);
+    if (this.steerMode === "slide" && Math.abs(this.analogSteer) > 0.02) {
+      c.steer = this.analogSteer;
+    } else {
+      c.steer = keySteer;
+    }
     c.drift = this.keys.has("shift") || this.touch.drift;
     c.nitro = this.keys.has(" ") || this.touch.nitro;
     return c;

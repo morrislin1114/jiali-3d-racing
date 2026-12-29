@@ -12,7 +12,7 @@ const PROFANITY = [
 
 const XSS_RE = /[<>&"'`\\]/;
 const STRIP_RE = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
-const SEP_RE = /[\s.\-_()＋+]/g;
+const SEP_RE = /[\s.\-_()＋+,/]/g;
 
 export type NicknameResult =
   | { ok: true; value: string }
