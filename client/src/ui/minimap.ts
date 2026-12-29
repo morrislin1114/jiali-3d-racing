@@ -1,5 +1,53 @@
 import type { TrackRuntime } from "../game/track";
 
+export type MinimapProjection = {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  spanX: number;
+  spanY: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  pad: number;
+  width: number;
+  height: number;
+};
+
+export function computeMinimapProjection(
+  nodes: Array<{ x: number; y: number }>,
+  width: number,
+  height: number,
+  pad = 10,
+): MinimapProjection {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of nodes) {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x);
+    maxY = Math.max(maxY, n.y);
+  }
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const innerW = Math.max(1, width - pad * 2);
+  const innerH = Math.max(1, height - pad * 2);
+  const scale = Math.min(innerW / spanX, innerH / spanY);
+  const offsetX = (width - spanX * scale) / 2;
+  const offsetY = (height - spanY * scale) / 2;
+  return { minX, minY, maxX, maxY, spanX, spanY, scale, offsetX, offsetY, pad, width, height };
+}
+
+export function projectMinimapPoint(proj: MinimapProjection, x: number, y: number): { x: number; y: number } {
+  return {
+    x: proj.offsetX + (x - proj.minX) * proj.scale,
+    y: proj.offsetY + (proj.maxY - y) * proj.scale,
+  };
+}
+
 export function drawMinimap(
   canvas: HTMLCanvasElement,
   track: TrackRuntime,
@@ -12,19 +60,9 @@ export function drawMinimap(
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = "#0b1720";
   ctx.fillRect(0, 0, w, h);
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const n of track.nodes) {
-    minX = Math.min(minX, n.x);
-    minY = Math.min(minY, n.y);
-    maxX = Math.max(maxX, n.x);
-    maxY = Math.max(maxY, n.y);
-  }
-  const pad = 10;
-  const sx = (w - pad * 2) / Math.max(1, maxX - minX);
-  const sy = (h - pad * 2) / Math.max(1, maxY - minY);
-  const s = Math.min(sx, sy);
-  const tx = (x: number) => pad + (x - minX) * s;
-  const ty = (y: number) => h - (pad + (y - minY) * s);
+  const proj = computeMinimapProjection(track.nodes, w, h, 10);
+  const tx = (x: number) => proj.offsetX + (x - proj.minX) * proj.scale;
+  const ty = (y: number) => proj.offsetY + (proj.maxY - y) * proj.scale;
   ctx.strokeStyle = "#f2c14e";
   ctx.lineWidth = 2;
   ctx.beginPath();

@@ -408,33 +408,58 @@ function hud() {
   const stack = el("div", { class: "hud-stack" });
   const top = el("div", { class: "hud-top", "data-testid": "hud-top" });
   const speed = el("div", { class: "stat" });
-  speed.append(el("span", { text: "速度 km/h" }), el("b", { id: "hud-speed", text: "0" }));
+  speed.append(el("span", { text: "速度" }), el("b", { id: "hud-speed", text: "0" }));
   const lap = el("div", { class: "stat" });
   lap.append(el("span", { text: "圈數" }), el("b", { id: "hud-lap", text: "1/2" }));
   const pos = el("div", { class: "stat" });
   pos.append(el("span", { text: "位置" }), el("b", { id: "hud-pos", text: "1" }));
   const time = el("div", { class: "stat" });
   time.append(el("span", { text: "時間" }), el("b", { id: "hud-time", text: "0.00" }));
-  const nitro = el("div", { class: "stat" });
+  const nitro = el("div", { class: "stat nitro-stat" });
   nitro.append(el("span", { text: "氮氣" }));
   const bar = el("div", { class: "nitro" });
   bar.append(el("span", { id: "hud-nitro" }));
   nitro.append(bar);
-  const mute = el("button", { id: "mute-btn", text: "靜音" });
+  const hudActions = el("div", { class: "hud-actions" });
+  const settingsBtn = el("button", {
+    id: "settings-btn",
+    class: "icon-btn",
+    "data-testid": "settings-toggle",
+    "aria-expanded": "false",
+    "aria-label": "設定",
+    text: "⚙️ 設定",
+  });
+  const mute = el("button", {
+    id: "mute-btn",
+    class: "icon-btn",
+    "data-testid": "mute-toggle",
+    "aria-label": "靜音",
+    text: "🔊",
+  });
   mute.addEventListener("click", () => {
     audio.setMuted(!audio.muted);
-    mute.textContent = audio.muted ? "取消靜音" : "靜音";
+    mute.textContent = audio.muted ? "🔇" : "🔊";
+    mute.setAttribute("aria-label", audio.muted ? "取消靜音" : "靜音");
   });
-  top.append(speed, lap, pos, time, nitro, mute);
-  const tools = el("div", { class: "race-tools" });
-  const lightBtn = el("button", { id: "light-btn", text: LIGHTS[state.light].label });
+  hudActions.append(settingsBtn, mute);
+  top.append(speed, lap, pos, time, nitro, hudActions);
+
+  const settingsPop = el("div", {
+    class: "settings-pop hidden",
+    "data-testid": "settings-pop",
+  });
+  const lightBtn = el("button", { id: "light-btn", "data-testid": "light-cycle", text: LIGHTS[state.light].label });
   lightBtn.addEventListener("click", () => {
     state.light = nextLight(state.light);
     lightBtn.textContent = LIGHTS[state.light].label;
     threeLayer?.applyLight(state.light);
     if (mapHandle) applySky(mapHandle.map, state.light);
   });
-  const auto = el("button", { id: "auto-btn", text: input.autoAccel ? "自動加速：開" : "自動加速：關" });
+  const auto = el("button", {
+    id: "auto-btn",
+    "data-testid": "auto-accel",
+    text: input.autoAccel ? "自動加速：開" : "自動加速：關",
+  });
   auto.addEventListener("click", () => {
     input.autoAccel = !input.autoAccel;
     auto.textContent = input.autoAccel ? "自動加速：開" : "自動加速：關";
@@ -448,9 +473,40 @@ function hud() {
     input.autoAlign = !input.autoAlign;
     align.textContent = input.autoAlign ? "彎道輔助：開" : "彎道輔助：關";
   });
+  const modeBtn = el("button", {
+    id: "steer-mode-btn",
+    "data-testid": "steer-mode",
+    text: input.steerMode === "slide" ? "滑動方向盤" : "加大左右按鍵",
+  });
+  settingsPop.append(lightBtn, auto, align);
+  if (input.isTouch) settingsPop.append(modeBtn);
+
+  const setSettingsOpen = (open: boolean) => {
+    settingsPop.classList.toggle("hidden", !open);
+    settingsBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    settingsBtn.classList.toggle("active", open);
+  };
+  settingsBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setSettingsOpen(settingsBtn.getAttribute("aria-expanded") !== "true");
+  });
+  settingsPop.addEventListener("click", (e) => e.stopPropagation());
+  const onDocPointer = (e: PointerEvent) => {
+    if (!settingsBtn.isConnected) {
+      document.removeEventListener("pointerdown", onDocPointer);
+      return;
+    }
+    if (settingsPop.classList.contains("hidden")) return;
+    const target = e.target as Node | null;
+    if (target && (settingsPop.contains(target) || settingsBtn.contains(target))) return;
+    setSettingsOpen(false);
+  };
+  document.addEventListener("pointerdown", onDocPointer);
+
+  const tools = el("div", { class: "race-tools" });
   const resetBtn = el("button", { id: "reset-btn", "data-testid": "reset-track", text: "回賽道" });
   resetBtn.addEventListener("click", () => input.queueReset());
-  tools.append(lightBtn, auto, align, resetBtn);
+  tools.append(resetBtn);
 
   const camBar = el("div", { class: "cam-bar", "data-testid": "camera-presets" });
   (["overhead", "chase", "street"] as CameraPresetId[]).forEach((id) => {
@@ -504,11 +560,6 @@ function hud() {
     "data-testid": "steer-bar",
   });
   steerBar.append(el("span", { text: "滑動方向盤" }), el("div", { class: "steer-knob" }));
-  const modeBtn = el("button", {
-    id: "steer-mode-btn",
-    "data-testid": "steer-mode",
-    text: input.steerMode === "slide" ? "滑動方向盤" : "加大左右按鍵",
-  });
   modeBtn.addEventListener("click", () => {
     input.steerMode = input.steerMode === "slide" ? "buttons" : "slide";
     input.analogSteer = 0;
@@ -517,7 +568,6 @@ function hud() {
     touch.classList.toggle("buttons-lg", input.steerMode === "buttons");
     left.style.display = input.steerMode === "slide" && input.isTouch ? "none" : "flex";
   });
-  if (input.isTouch) tools.append(modeBtn);
   if (input.steerMode === "slide" && input.isTouch) left.style.display = "none";
 
   const count = el("div", { class: "countdown hidden", id: "countdown" });
@@ -525,7 +575,7 @@ function hud() {
   root.dataset.cameraPreset = camera.presetId;
   root.dataset.zoom = camera.zoom.toFixed(2);
   root.dataset.pitch = camera.pitch.toFixed(1);
-  root.append(stack, tools, canvas, touch, steerBar, count, banner, raceLegalFooter());
+  root.append(stack, settingsPop, tools, canvas, touch, steerBar, count, banner, raceLegalFooter());
   input.bindTouch(touch);
   input.bindAnalog(steerBar);
   return root;
@@ -660,7 +710,7 @@ function followCamera(dt: number) {
     bearing: camera.bearing,
     pitch: camera.pitch,
     zoom: effectiveCameraZoom(camera),
-    padding: street ? { top: 20, bottom: 240, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
+    padding: street ? { top: 16, bottom: 168, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
   });
   syncCameraHud();
 }
