@@ -1,103 +1,83 @@
 import "./style.css";
-import "maplibre-gl/dist/maplibre-gl.css";
 import { CARS, carById, type CarId } from "./game/cars";
 import {
-  applyCameraPreset,
-  CAMERA_PRESETS,
   createFollowCamera,
+  cycleCamera,
   DEFAULT_CAMERA_PRESET,
-  effectiveCameraZoom,
-  nudgeCameraZoom,
   stepFollowCamera,
   type CameraPresetId,
   type FollowCameraState,
 } from "./game/camera";
 import { createRecorder, loadGhost, sampleGhost, saveGhostIfBest, type GhostRecord } from "./game/ghost";
+import { medalFor, MODES, modeById, type ModeId } from "./game/modes";
 import { nicknameWarning, sanitizeNickname } from "./game/nickname";
-import {
-  createCar,
-  resetCar,
-  speedKmh,
-  stepCar,
-  type CarState,
-} from "./game/physics";
+import { createCar, refillNitro, resetCar, rpmOf, speedKmh, stepCar, type CarState } from "./game/physics";
 import { SnapshotBuffer } from "./game/interpolate";
-import {
-  buildTrack,
-  closestOnTrack,
-  createLapState,
-  isShortcutAttempt,
-  updateLapState,
-  type LapState,
-} from "./game/track";
+import { buildTrack, closestOnTrack, createLapState, isShortcutAttempt, updateLapState, type LapState, type TrackRuntime } from "./game/track";
 import { createStateSender } from "./game/finishSend";
-import { GameAudio } from "./audio/sfx";
-import { bindCameraGestures } from "./input/cameraInput";
-import { InputController } from "./input/controls";
 import { computeRallyCallout, detectMajorCorners } from "./game/turnGuidance";
-import { applySky, createRaceMap } from "./map/createMap";
-import { basemapToggleLabel } from "./map/basemapManager";
-import { LIGHTS, nextLight, type LightPreset } from "./map/lighting";
-import { ThreeRaceLayer } from "./map/threeLayer";
+import { GameAudio } from "./audio/sfx";
+import { InputController } from "./input/controls";
+import { GameView } from "./scene/view";
+import { nextTheme, THEMES, type ThemeId } from "./scene/themes";
 import { MultiplayerClient, type LobbyPlayer } from "./net/client";
 import { el, setText } from "./ui/dom";
-import {
-  DISCLAIMERS,
-  osmAttributionText,
-  raceFooterBasemapText,
-  STREETVIEW_LINK_TEXT,
-  STREETVIEW_URL,
-} from "./ui/legal";
+import { DISCLAIMERS, osmAttributionText } from "./ui/legal";
 import { drawMinimap } from "./ui/minimap";
+import { LANDMARKS, nearestNamedRoad } from "./world/osm";
+import { dist } from "./game/geo";
 
-const track = buildTrack();
-const majorCorners = detectMajorCorners(track);
 const audio = new GameAudio();
 const input = new InputController();
 const params = new URLSearchParams(location.search);
-const forceOffline = params.get("offline") === "1";
+const shot = params.get("shot");
 
-type Mode = "home" | "lobby" | "race";
+type Screen = "home" | "lobby" | "race";
 
 const state = {
-  mode: "home" as Mode,
+  screen: "home" as Screen,
   nickname: "玩家",
   carId: "saltwind" as CarId,
-  light: "day" as LightPreset,
+  modeId: (shot === "roundabout" ? "freeroam" : shot === "night" ? "circuit-roundabout" : "freeroam") as ModeId,
+  theme: (shot === "night" ? "night" : "sunset") as ThemeId,
   single: true,
   racing: false,
   countdown: 0,
-  car: createCar(track),
+  track: buildTrack("freeroam") as TrackRuntime,
+  car: null as unknown as CarState,
   lap: createLapState() as LapState,
   startedAt: 0,
-  lapStartedAt: 0,
   lastLapMs: 0,
   opponents: [] as Array<{ id: string; nickname: string; carId: CarId; pose: CarState; lap: number }>,
   ghost: loadGhost() as GhostRecord | null,
   recorder: createRecorder(),
   finished: false,
-  usedFallback: forceOffline,
   cameraPreset: DEFAULT_CAMERA_PRESET as CameraPresetId,
+  discovered: new Set<string>(),
 };
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
-const mapEl = el("div", { id: "map" });
+const viewEl = el("div", { id: "view" });
 const ui = el("div", { id: "ui-root" });
-app.append(mapEl, ui);
+app.append(viewEl, ui);
+
+let view: GameView | null = null;
+let camera: FollowCameraState | null = null;
+let lastTs = 0;
+let raceStarted = false;
+let lastRallyKey = "";
+let toastTimer = 0;
+
+function ensureView() {
+  if (!view) view = new GameView(viewEl, state.theme);
+  view.setTheme(state.theme);
+  return view;
+}
 
 function raceLegalFooter() {
   const footer = el("footer", { class: "legal-footer", "data-testid": "legal-footer" });
-  const rating = el("span", { class: "rating", text: DISCLAIMERS.rating, "data-testid": "rating" });
-  const sep1 = document.createTextNode("｜");
-  const basemapLabel = document.createTextNode("底圖：");
-  const nlsc = el("a", {
-    href: DISCLAIMERS.nlscUrl,
-    target: "_blank",
-    rel: "noopener noreferrer",
-    "data-testid": "nlsc-attr",
-  });
-  nlsc.textContent = "內政部國土測繪中心（NLSC）";
-  const amp = document.createTextNode("＆ ");
+  footer.append(el("span", { class: "rating", text: DISCLAIMERS.rating, "data-testid": "rating" }));
+  footer.append(document.createTextNode("｜"));
   const osm = el("a", {
     href: DISCLAIMERS.osmCopyrightUrl,
     target: "_blank",
@@ -105,53 +85,29 @@ function raceLegalFooter() {
     "data-testid": "osm-attr",
   });
   osm.textContent = osmAttributionText();
-  const sep2 = document.createTextNode("｜");
+  footer.append(osm);
+  footer.append(document.createTextNode("｜"));
   const more = el("button", { class: "race-legal-link", text: "免責・授權・下架", "data-testid": "open-race-legal" });
   more.addEventListener("click", () => openLicenses());
-  footer.append(rating, sep1, basemapLabel, nlsc, amp, osm, sep2, more);
-  footer.dataset.basemapCopy = raceFooterBasemapText();
+  footer.append(more);
   return footer;
 }
 
-function legalFooter() {
+function homeLegalFooter() {
   const footer = el("footer", { class: "legal-footer", "data-testid": "legal-footer" });
   const rating = el("div");
   rating.append(el("span", { class: "rating", text: DISCLAIMERS.rating, "data-testid": "rating" }));
   rating.append(document.createTextNode("虛構娛樂作品"));
-  const traffic = el("p", { text: DISCLAIMERS.traffic, "data-testid": "disclaimer-traffic" });
-  const unofficial = el("p", { text: DISCLAIMERS.unofficial, "data-testid": "disclaimer-unofficial" });
-  const license = el("p", { text: DISCLAIMERS.license, "data-testid": "disclaimer-license" });
-  const contact = el("p", { "data-testid": "disclaimer-contact" });
-  contact.append(document.createTextNode(`${DISCLAIMERS.contactLabel}：`));
-  const a = el("a", { href: DISCLAIMERS.contactUrl, target: "_blank", rel: "noreferrer" });
-  a.textContent = DISCLAIMERS.contactUrl;
-  contact.append(a);
+  footer.append(rating);
+  footer.append(el("p", { text: DISCLAIMERS.traffic, "data-testid": "disclaimer-traffic" }));
+  footer.append(el("p", { text: DISCLAIMERS.unofficial, "data-testid": "disclaimer-unofficial" }));
+  footer.append(el("p", { text: DISCLAIMERS.license, "data-testid": "disclaimer-license" }));
   const osm = el("p", { "data-testid": "osm-attr" });
-  const osmLink = el("a", {
-    href: "https://www.openstreetmap.org/copyright",
-    target: "_blank",
-    rel: "noreferrer",
-  });
+  const osmLink = el("a", { href: DISCLAIMERS.osmCopyrightUrl, target: "_blank", rel: "noreferrer" });
   osmLink.textContent = osmAttributionText();
   osm.append(osmLink);
-  const nlsc = el("p", { "data-testid": "nlsc-attr" });
-  const nlscLink = el("a", { href: DISCLAIMERS.nlscUrl, target: "_blank", rel: "noreferrer" });
-  nlscLink.textContent = DISCLAIMERS.nlscSource;
-  nlsc.append(nlscLink);
-  footer.append(rating, traffic, unofficial, license, nlsc, contact, osm);
+  footer.append(osm);
   return footer;
-}
-
-function streetViewLink() {
-  const a = el("a", {
-    class: "streetview-link",
-    href: STREETVIEW_URL,
-    target: "_blank",
-    rel: "noopener noreferrer",
-    "data-testid": "streetview-link",
-  });
-  a.textContent = STREETVIEW_LINK_TEXT;
-  return a;
 }
 
 function setModalOpen(open: boolean) {
@@ -170,33 +126,13 @@ function licensesModal() {
   card.append(el("p", { text: DISCLAIMERS.traffic, "data-testid": "disclaimer-traffic" }));
   card.append(el("p", { text: DISCLAIMERS.unofficial, "data-testid": "disclaimer-unofficial" }));
   card.append(el("p", { text: DISCLAIMERS.license, "data-testid": "disclaimer-license" }));
-  card.append(el("p", { text: DISCLAIMERS.nlscSource, "data-testid": "disclaimer-nlsc-source" }));
-  card.append(el("p", { text: DISCLAIMERS.nlscUnofficial, "data-testid": "disclaimer-nlsc-unofficial" }));
-  card.append(el("p", { text: DISCLAIMERS.nlscStreaming, "data-testid": "disclaimer-nlsc-stream" }));
   const odbl = el("p");
   odbl.append(document.createTextNode("ODbL 1.0："));
   const odblLink = el("a", { href: DISCLAIMERS.odblUrl, target: "_blank", rel: "noreferrer" });
   odblLink.textContent = DISCLAIMERS.odblUrl;
   odbl.append(odblLink);
   card.append(odbl);
-  card.append(el("p", { text: "線上向量圖磚由 OpenFreeMap 提供，資料來源為 OpenStreetMap contributors。" }));
-  card.append(el("p", { text: "MapLibre GL JS — BSD-3-Clause License" }));
-  card.append(
-    el("p", {
-      text: "Copyright (c) 2020-2026 MapLibre contributors. Redistribution and use in source and binary forms, with or without modification, are permitted provided that copyright notice and disclaimer are retained.",
-    }),
-  );
-  card.append(
-    el("p", {
-      text: "BSD-3-Clause non-endorsement: Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.",
-    }),
-  );
   card.append(el("p", { text: "Three.js — MIT License" }));
-  card.append(
-    el("p", {
-      text: "Copyright © 2010-2026 three.js authors. Permission is hereby granted, free of charge, to any person obtaining a copy of this software to deal in the Software without restriction, including the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies.",
-    }),
-  );
   const contact = el("p", { "data-testid": "disclaimer-contact" });
   contact.append(document.createTextNode(`${DISCLAIMERS.contactLabel}：`));
   const contactLink = el("a", { href: DISCLAIMERS.contactUrl, target: "_blank", rel: "noreferrer" });
@@ -223,15 +159,15 @@ const netStatus = el("div", { class: "warn", "data-testid": "net-status" });
 const snapshots = new SnapshotBuffer();
 const stateSender = createStateSender(50);
 const roster = new Map<string, LobbyPlayer>();
-let threeLayer: ThreeRaceLayer | null = null;
-let mapHandle: Awaited<ReturnType<typeof createRaceMap>> | null = null;
-let lastTs = 0;
-let raceStarted = false;
-let camera: FollowCameraState = createFollowCamera(createCar(track), track.origin);
-let cameraGesturesBound = false;
-let basemapToastTimer = 0;
-let lastRallyKey = "";
-let mapReady: Promise<void> | null = null;
+
+function showToast(text: string) {
+  const node = document.getElementById("toast");
+  if (!node) return;
+  setText(node, text);
+  node.classList.remove("hidden");
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => node.classList.add("hidden"), 1800);
+}
 
 function showCountdown(n: number) {
   const node = document.getElementById("countdown");
@@ -247,8 +183,8 @@ function sendRaceState(now: number, finished: boolean) {
     y: state.car.y,
     headingDeg: state.car.headingDeg,
     speed: state.car.speed,
-    lap: state.lap.lap,
-    nextCheckpoint: state.lap.nextCheckpoint,
+    lap: Math.min(2, Math.max(1, state.lap.lap)),
+    nextCheckpoint: Math.min(16, Math.max(1, state.lap.nextCheckpoint)),
     finished,
     totalMs: Math.max(0, now - state.startedAt),
   });
@@ -264,7 +200,7 @@ const mp = new MultiplayerClient({
   onCountdown: (n) => {
     state.countdown = n;
     audio.countdown(n);
-    if (state.mode !== "race") {
+    if (state.screen !== "race") {
       state.single = false;
       beginRace(false);
       raceStarted = false;
@@ -272,13 +208,12 @@ const mp = new MultiplayerClient({
     showCountdown(n);
   },
   onRaceStart: () => {
-    if (state.mode !== "race") {
+    if (state.screen !== "race") {
       state.single = false;
       beginRace(false);
     }
     raceStarted = true;
     state.startedAt = performance.now();
-    state.lapStartedAt = state.startedAt;
     showCountdown(0);
   },
   onSnapshot: (payload) => {
@@ -291,22 +226,17 @@ const mp = new MultiplayerClient({
       .filter((c) => c.id !== mp.playerId)
       .map((c) => {
         const known = roster.get(c.id);
-        const carId = (c.carId === "saltwind" || c.carId === "cane" || c.carId === "nightmarket"
-          ? c.carId
-          : known?.carId) as typeof state.carId | undefined;
+        const carId = (c.carId === "saltwind" || c.carId === "cane" || c.carId === "nightmarket" ? c.carId : known?.carId) as CarId | undefined;
         return {
           id: c.id,
           nickname: c.nickname || known?.nickname || "玩家",
           carId: carId ?? "cane",
           pose: {
+            ...createCar(state.track),
             x: c.x,
             y: c.y,
             headingDeg: c.headingDeg,
             speed: c.speed,
-            nitro: 0,
-            drifting: false,
-            boosting: false,
-            steerCurrent: 0,
           },
           lap: c.lap,
         };
@@ -322,12 +252,12 @@ function currentNickname(): string | null {
 }
 
 function renderHome() {
-  state.mode = "home";
+  state.screen = "home";
   ui.replaceChildren();
   const home = el("div", { class: "home", "data-testid": "home" });
   const inner = el("div", { class: "home-inner" });
-  inner.append(el("h1", { text: "台南佳里實景 3D 賽車" }));
-  inner.append(el("p", { class: "subtitle", text: "虛構街景巡航 · 單人幽靈車 · 2–4 人房間競速" }));
+  inner.append(el("h1", { text: "台南佳里 3D 飆車" }));
+  inner.append(el("p", { class: "subtitle", text: "真實佳里路網 · 自由探索 · 經典賽道 · 2–4 人房間" }));
 
   const ident = el("div", { class: "card" });
   ident.append(el("label", { text: "臨時暱稱" }));
@@ -352,11 +282,29 @@ function renderHome() {
     });
     cars.append(btn);
   }
-  ident.append(el("p", { text: "選擇原創虛構賽車" }), cars);
+  ident.append(el("p", { text: "選擇原創賽車" }), cars);
   inner.append(ident);
 
-  const modes = el("div", { class: "card" });
-  const sp = el("button", { class: "mode-btn", text: "單人計時賽 + 幽靈車", "data-testid": "start-single" });
+  const modeCard = el("div", { class: "card" });
+  modeCard.append(el("p", { text: "選擇模式" }));
+  const modes = el("div", { class: "modes" });
+  for (const mode of MODES) {
+    const btn = el("button", {
+      class: `mode-pick${state.modeId === mode.id ? " active" : ""}`,
+      "data-testid": `mode-${mode.id}`,
+    });
+    btn.append(el("b", { text: mode.name }), el("div", { text: mode.blurb }));
+    btn.addEventListener("click", () => {
+      state.modeId = mode.id;
+      renderHome();
+    });
+    modes.append(btn);
+  }
+  modeCard.append(modes);
+  inner.append(modeCard);
+
+  const actions = el("div", { class: "card" });
+  const sp = el("button", { class: "mode-btn", text: "開始單人遊戲", "data-testid": "start-single" });
   sp.addEventListener("click", () => {
     if (!currentNickname()) {
       setText(err, "請先輸入有效暱稱");
@@ -382,16 +330,15 @@ function renderHome() {
   });
   const about = el("button", { class: "ghost", text: "關於 / 授權", "data-testid": "open-licenses" });
   about.addEventListener("click", () => openLicenses());
-  modes.append(el("div", { class: "row" }, [sp, create, joinCode, join, about]));
-  modes.append(streetViewLink());
-  modes.append(netStatus);
-  inner.append(modes);
-  home.append(inner, legalFooter());
+  actions.append(el("div", { class: "row" }, [sp, create, joinCode, join, about]));
+  actions.append(netStatus);
+  inner.append(actions);
+  home.append(inner, homeLegalFooter());
   ui.append(home, licensesModal());
 }
 
 function renderLobby(room: { code: string; hostId: string; players: LobbyPlayer[]; you: string }) {
-  state.mode = "lobby";
+  state.screen = "lobby";
   ui.replaceChildren();
   const lobby = el("div", { class: "lobby", "data-testid": "lobby" });
   const inner = el("div", { class: "lobby-inner" });
@@ -402,17 +349,7 @@ function renderLobby(room: { code: string; hostId: string; players: LobbyPlayer[
   strong.textContent = room.code;
   code.append(strong);
   inner.append(code);
-  const copy = el("button", { class: "primary", text: "一鍵複製邀請連結" });
-  copy.addEventListener("click", async () => {
-    const url = `${location.origin}${location.pathname}?room=${room.code}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      copy.textContent = "已複製邀請連結";
-    } catch {
-      copy.textContent = url;
-    }
-  });
-  inner.append(copy);
+  inner.append(el("p", { text: `模式：${modeById(state.modeId).name}` }));
   const list = el("div", { class: "card" });
   for (const p of room.players) {
     const row = el("div");
@@ -428,65 +365,31 @@ function renderLobby(room: { code: string; hostId: string; players: LobbyPlayer[
   } else {
     inner.append(el("p", { text: "等待房主開始…" }));
   }
-  inner.append(streetViewLink());
-  lobby.append(inner, legalFooter());
+  lobby.append(inner, homeLegalFooter());
   ui.append(lobby, licensesModal());
 }
 
 function hud() {
   const root = el("div", { class: "hud", "data-testid": "hud" });
-  const stack = el("div", { class: "hud-stack" });
-  const top = el("div", { class: "hud-top", "data-testid": "hud-top" });
-  const speed = el("div", { class: "stat" });
-  speed.append(el("span", { text: "速度" }), el("b", { id: "hud-speed", text: "0" }));
-  const lap = el("div", { class: "stat" });
-  lap.append(el("span", { text: "圈數" }), el("b", { id: "hud-lap", text: "1/2" }));
-  const pos = el("div", { class: "stat" });
-  pos.append(el("span", { text: "位置" }), el("b", { id: "hud-pos", text: "1" }));
-  const time = el("div", { class: "stat" });
-  time.append(el("span", { text: "時間" }), el("b", { id: "hud-time", text: "0.00" }));
-  const nitro = el("div", { class: "stat nitro-stat" });
-  nitro.append(el("span", { text: "氮氣" }));
-  const bar = el("div", { class: "nitro" });
-  bar.append(el("span", { id: "hud-nitro" }));
-  nitro.append(bar);
-  const hudActions = el("div", { class: "hud-actions" });
-  const settingsBtn = el("button", {
-    id: "settings-btn",
-    class: "icon-btn",
-    "data-testid": "settings-toggle",
-    "aria-expanded": "false",
-    "aria-label": "設定",
-    text: "⚙️ 設定",
-  });
-  const mute = el("button", {
-    id: "mute-btn",
-    class: "icon-btn",
-    "data-testid": "mute-toggle",
-    "aria-label": "靜音",
-    text: "🔊",
-  });
+  const canvas = el("canvas", { class: "minimap", id: "minimap", width: "132", height: "132", "data-testid": "minimap" }) as HTMLCanvasElement;
+  const road = el("div", { class: "road-sign", id: "road-name", "data-testid": "road-name", text: "佳里圓環" });
+  const warn = el("div", { class: "warn-sign hidden", id: "rally-callout", "data-testid": "rally-callout" });
+  const actions = el("div", { class: "hud-actions" });
+  const settingsBtn = el("button", { class: "icon-btn", "data-testid": "settings-toggle", text: "設定" });
+  const mute = el("button", { class: "icon-btn", "data-testid": "mute-toggle", text: "🔊" });
   mute.addEventListener("click", () => {
     audio.setMuted(!audio.muted);
     mute.textContent = audio.muted ? "🔇" : "🔊";
-    mute.setAttribute("aria-label", audio.muted ? "取消靜音" : "靜音");
   });
-  hudActions.append(settingsBtn, mute);
-  top.append(speed, lap, pos, time, nitro, hudActions);
-
-  const settingsPop = el("div", {
-    class: "settings-pop hidden",
-    "data-testid": "settings-pop",
-  });
-  const lightBtn = el("button", { id: "light-btn", "data-testid": "light-cycle", text: LIGHTS[state.light].label });
-  lightBtn.addEventListener("click", () => {
-    state.light = nextLight(state.light);
-    lightBtn.textContent = LIGHTS[state.light].label;
-    threeLayer?.applyLight(state.light);
-    if (mapHandle) applySky(mapHandle.map, state.light);
+  actions.append(settingsBtn, mute);
+  const settingsPop = el("div", { class: "settings-pop hidden", "data-testid": "settings-pop" });
+  const themeBtn = el("button", { "data-testid": "theme-toggle", text: THEMES[state.theme].label });
+  themeBtn.addEventListener("click", () => {
+    state.theme = nextTheme(state.theme);
+    themeBtn.textContent = THEMES[state.theme].label;
+    view?.setTheme(state.theme);
   });
   const auto = el("button", {
-    id: "auto-btn",
     "data-testid": "auto-accel",
     text: input.autoAccel ? "自動加速：開" : "自動加速：關",
   });
@@ -494,147 +397,57 @@ function hud() {
     input.autoAccel = !input.autoAccel;
     auto.textContent = input.autoAccel ? "自動加速：開" : "自動加速：關";
   });
-  const align = el("button", {
-    id: "align-btn",
-    "data-testid": "auto-align",
-    text: input.autoAlign ? "彎道輔助：開" : "彎道輔助：關",
-  });
-  align.addEventListener("click", () => {
-    input.autoAlign = !input.autoAlign;
-    align.textContent = input.autoAlign ? "彎道輔助：開" : "彎道輔助：關";
-  });
-  const modeBtn = el("button", {
-    id: "steer-mode-btn",
-    "data-testid": "steer-mode",
-    text: input.steerMode === "slide" ? "滑動方向盤" : "加大左右按鍵",
-  });
-  const basemapBtn = el("button", {
-    id: "basemap-btn",
-    "data-testid": "basemap-toggle",
-    text: mapHandle ? basemapToggleLabel(mapHandle.getBasemapState()) : "底圖：航照實景",
-  });
-  basemapBtn.addEventListener("click", () => {
-    if (!mapHandle) return;
-    const next = mapHandle.toggleBasemap();
-    basemapBtn.textContent = basemapToggleLabel(next);
-    const hud = document.querySelector<HTMLElement>("[data-testid='hud']");
-    if (hud) hud.dataset.basemap = next.current;
-  });
-  settingsPop.append(lightBtn, auto, align, basemapBtn);
-  if (input.isTouch) settingsPop.append(modeBtn);
-
-  const setSettingsOpen = (open: boolean) => {
-    settingsPop.classList.toggle("hidden", !open);
-    settingsBtn.setAttribute("aria-expanded", open ? "true" : "false");
-    settingsBtn.classList.toggle("active", open);
-  };
+  settingsPop.append(themeBtn, auto);
   settingsBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    setSettingsOpen(settingsBtn.getAttribute("aria-expanded") !== "true");
+    settingsPop.classList.toggle("hidden");
   });
-  settingsPop.addEventListener("click", (e) => e.stopPropagation());
-  const onDocPointer = (e: PointerEvent) => {
-    if (!settingsBtn.isConnected) {
-      document.removeEventListener("pointerdown", onDocPointer);
-      return;
-    }
-    if (settingsPop.classList.contains("hidden")) return;
-    const target = e.target as Node | null;
-    if (target && (settingsPop.contains(target) || settingsBtn.contains(target))) return;
-    setSettingsOpen(false);
-  };
-  document.addEventListener("pointerdown", onDocPointer);
+
+  const speedo = el("div", { class: "speedo", "data-testid": "speedo" });
+  speedo.append(el("span", { text: "速度 km/h" }), el("b", { id: "hud-speed", text: "0" }));
+  const rpm = el("div", { class: "rpm" });
+  rpm.append(el("i", { id: "hud-rpm" }));
+  const nitro = el("div", { class: "nitro" });
+  nitro.append(el("i", { id: "hud-nitro" }));
+  speedo.append(el("span", { text: "轉速" }), rpm, el("span", { text: "氮氣" }), nitro);
+  const meta = el("div");
+  meta.append(el("span", { id: "hud-lap", text: "自由探索" }));
+  meta.append(document.createTextNode(" · "));
+  meta.append(el("span", { id: "hud-time", text: "0.00" }));
+  speedo.append(meta);
 
   const tools = el("div", { class: "race-tools" });
-  const resetBtn = el("button", { id: "reset-btn", "data-testid": "reset-track", text: "回賽道" });
+  const resetBtn = el("button", { "data-testid": "reset-track", text: "重置車輛" });
   resetBtn.addEventListener("click", () => input.queueReset());
   tools.append(resetBtn);
 
-  const camBar = el("div", { class: "cam-bar", "data-testid": "camera-presets" });
-  (["overhead", "chase", "street"] as CameraPresetId[]).forEach((id) => {
-    const preset = CAMERA_PRESETS[id];
-    const btn = el("button", {
-      "data-testid": `cam-${id}`,
-      text: preset.label,
-      class: camera.presetId === id ? "active" : "",
-    });
-    btn.addEventListener("click", () => {
-      camera = applyCameraPreset(camera, id);
-      state.cameraPreset = id;
-      syncCameraHud();
-    });
-    camBar.append(btn);
-  });
-  const zoomBtns = el("div", { class: "zoom-btns" });
-  const zoomIn = el("button", { "data-testid": "zoom-in", text: "＋" });
-  const zoomOut = el("button", { "data-testid": "zoom-out", text: "－" });
-  zoomIn.addEventListener("click", () => {
-    camera = nudgeCameraZoom(camera, 0.25);
-    syncCameraHud();
-  });
-  zoomOut.addEventListener("click", () => {
-    camera = nudgeCameraZoom(camera, -0.25);
-    syncCameraHud();
-  });
-  zoomBtns.append(zoomIn, zoomOut);
-  const camRow = el("div", { class: "cam-row" });
-  camRow.append(camBar, zoomBtns);
-  stack.append(top, camRow);
-
-  const canvas = el("canvas", { class: "minimap", id: "minimap", width: "132", height: "132" }) as HTMLCanvasElement;
-  const touchClass = `touch${input.isTouch ? " show" : ""}${input.steerMode === "buttons" ? " buttons-lg" : ""}`;
+  const touchClass = `touch${input.isTouch || shot === "mobile" ? " show" : ""}${input.steerMode === "slide" || shot === "mobile" ? " slide-mode" : ""}`;
   const touch = el("div", { class: touchClass, id: "touch" });
   const left = el("div", { class: "cluster steer-buttons" });
-  left.append(
-    el("button", { "data-touch": "left", text: "左" }),
-    el("button", { "data-touch": "right", text: "右" }),
-  );
+  left.append(el("button", { "data-touch": "left", text: "左" }), el("button", { "data-touch": "right", text: "右" }));
   const right = el("div", { class: "cluster" });
   right.append(
-    el("button", { "data-touch": "drift", text: "漂移" }),
-    el("button", { "data-touch": "nitro", text: "氮氣" }),
+    el("button", { "data-touch": "gas", text: "油門" }),
     el("button", { "data-touch": "brake", text: "煞車" }),
+    el("button", { "data-touch": "drift", text: "甩尾" }),
+    el("button", { "data-touch": "nitro", text: "氮氣" }),
   );
   touch.append(left, right);
   const steerBar = el("div", {
-    class: `steer-bar${input.isTouch && input.steerMode === "slide" ? " show" : ""}`,
+    class: `steer-bar${(input.isTouch || shot === "mobile") && (input.steerMode === "slide" || shot === "mobile") ? " show" : ""}`,
     id: "steer-bar",
     "data-testid": "steer-bar",
   });
-  steerBar.append(el("span", { text: "滑動方向盤" }), el("div", { class: "steer-knob" }));
-  modeBtn.addEventListener("click", () => {
-    input.steerMode = input.steerMode === "slide" ? "buttons" : "slide";
-    input.analogSteer = 0;
-    modeBtn.textContent = input.steerMode === "slide" ? "滑動方向盤" : "加大左右按鍵";
-    steerBar.classList.toggle("show", input.isTouch && input.steerMode === "slide");
-    touch.classList.toggle("buttons-lg", input.steerMode === "buttons");
-    left.style.display = input.steerMode === "slide" && input.isTouch ? "none" : "flex";
-  });
-  if (input.steerMode === "slide" && input.isTouch) left.style.display = "none";
+  steerBar.append(el("span", { text: "滑動轉向" }), el("div", { class: "steer-knob" }));
 
   const count = el("div", { class: "countdown hidden", id: "countdown" });
   const banner = el("div", { class: "banner hidden", id: "banner" });
-  const rally = el("div", { class: "rally-callout turn-callout hidden", id: "rally-callout", "data-testid": "rally-callout" });
-  const toast = el("div", { class: "basemap-toast hidden", id: "basemap-toast", "data-testid": "basemap-toast" });
-  root.dataset.cameraPreset = camera.presetId;
-  root.dataset.zoom = camera.zoom.toFixed(2);
-  root.dataset.pitch = camera.pitch.toFixed(1);
-  root.dataset.basemap = mapHandle?.getBasemapState().current ?? (forceOffline ? "offline" : "nlsc");
-  root.append(stack, settingsPop, tools, canvas, touch, steerBar, count, banner, rally, toast, raceLegalFooter());
+  const toast = el("div", { class: "toast hidden", id: "toast", "data-testid": "toast" });
+  const lines = el("div", { class: "speedlines", id: "speedlines" });
+  root.append(canvas, road, warn, actions, settingsPop, speedo, tools, touch, steerBar, count, banner, toast, lines, raceLegalFooter());
   input.bindTouch(touch);
   input.bindAnalog(steerBar);
   return root;
-}
-
-function syncCameraHud() {
-  const hud = document.querySelector<HTMLElement>("[data-testid='hud']");
-  if (!hud) return;
-  hud.dataset.cameraPreset = camera.presetId;
-  hud.dataset.zoom = camera.zoom.toFixed(2);
-  hud.dataset.pitch = camera.pitch.toFixed(1);
-  hud.querySelectorAll<HTMLButtonElement>("[data-testid^='cam-']").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.testid === `cam-${camera.presetId}`);
-  });
 }
 
 function showPodium(rows: Array<{ nickname: string; totalMs: number; place: number }>) {
@@ -642,10 +455,16 @@ function showPodium(rows: Array<{ nickname: string; totalMs: number; place: numb
   if (!banner) return;
   banner.classList.remove("hidden");
   banner.replaceChildren();
-  banner.append(el("b", { text: "完賽 podium" }));
+  const mode = modeById(state.modeId);
+  banner.append(el("b", { text: "完賽" }));
   for (const r of rows) {
     const line = el("div");
-    line.textContent = `${r.place}. ${r.nickname}  ${(r.totalMs / 1000).toFixed(2)}s`;
+    let extra = "";
+    if (mode.medals) {
+      const medal = medalFor(r.totalMs, mode.medals);
+      extra = medal === "gold" ? " · 金牌" : medal === "silver" ? " · 銀牌" : medal === "bronze" ? " · 銅牌" : "";
+    }
+    line.textContent = `${r.place}. ${r.nickname}  ${(r.totalMs / 1000).toFixed(2)}s${extra}`;
     banner.append(line);
   }
   const again = el("button", { class: "primary", text: "再來一局" });
@@ -654,67 +473,44 @@ function showPodium(rows: Array<{ nickname: string; totalMs: number; place: numb
     else mp.playAgain();
   });
   banner.append(again);
-  banner.append(streetViewLink());
-}
-
-async function ensureMap() {
-  if (!mapReady) {
-    mapReady = (async () => {
-      mapHandle = await createRaceMap(mapEl, forceOffline);
-      await finishMapSetup();
-    })();
-  }
-  await mapReady;
-}
-
-async function finishMapSetup() {
-  if (!mapHandle) return;
-  state.usedFallback = mapHandle.usedFallback;
-  threeLayer = new ThreeRaceLayer(track);
-  mapHandle.map.addLayer(threeLayer.layer);
-  applySky(mapHandle.map, state.light);
-  mapHandle.onBasemapChange((next, toastText) => {
-    const hud = document.querySelector<HTMLElement>("[data-testid='hud']");
-    if (hud) hud.dataset.basemap = next.current;
-    const btn = document.querySelector<HTMLButtonElement>("[data-testid='basemap-toggle']");
-    if (btn) btn.textContent = basemapToggleLabel(next);
-    if (toastText) showBasemapToast(toastText);
-  });
-  if (!cameraGesturesBound) {
-    bindCameraGestures(
-      mapEl,
-      () => camera,
-      (next) => {
-        camera = next;
-        syncCameraHud();
-      },
-    );
-    cameraGesturesBound = true;
-  }
 }
 
 async function startSingle() {
   await audio.unlock();
-  await ensureMap();
   state.single = true;
-  beginRace(true);
+  beginRace(state.modeId !== "freeroam");
 }
 
 function beginRace(withCountdown: boolean) {
-  state.mode = "race";
-  state.car = createCar(track);
+  state.screen = "race";
+  if (shot === "night") state.modeId = "freeroam";
+  if (shot === "roundabout" || shot === "mobile") state.modeId = "freeroam";
+  state.track = buildTrack(state.modeId);
+  state.car = createCar(state.track);
   state.lap = createLapState();
   state.finished = false;
   state.recorder = createRecorder();
   state.ghost = loadGhost();
-  raceStarted = false;
+  state.discovered = new Set();
+  raceStarted = !withCountdown;
   state.startedAt = performance.now();
-  state.lapStartedAt = state.startedAt;
   stateSender.reset();
-  camera = createFollowCamera(state.car, track.origin, state.cameraPreset);
-  threeLayer?.clearRaceFx();
+  camera = createFollowCamera(state.car, state.cameraPreset);
+  const gv = ensureView();
+  gv.setTrack(state.track);
   lastRallyKey = "";
   ui.replaceChildren(hud(), licensesModal());
+  if (shot === "roundabout") {
+    state.car.x = LANDMARKS.roundabout.x + 10;
+    state.car.y = LANDMARKS.roundabout.y - 26;
+    state.car.headingDeg = -12;
+    camera = createFollowCamera(state.car, "chase");
+  }
+  if (shot === "night") {
+    state.theme = "night";
+    gv.setTheme("night");
+    camera = createFollowCamera(state.car, "chase");
+  }
   if (withCountdown) {
     state.countdown = 3;
     const tick = () => {
@@ -726,7 +522,6 @@ function beginRace(withCountdown: boolean) {
       if (state.countdown <= 0) {
         raceStarted = true;
         state.startedAt = performance.now();
-        state.lapStartedAt = state.startedAt;
         setTimeout(() => node.classList.add("hidden"), 500);
         return;
       }
@@ -740,135 +535,133 @@ function beginRace(withCountdown: boolean) {
 function updateHud(now: number) {
   const speed = document.getElementById("hud-speed");
   const lap = document.getElementById("hud-lap");
-  const pos = document.getElementById("hud-pos");
   const time = document.getElementById("hud-time");
   const nitro = document.getElementById("hud-nitro");
+  const rpm = document.getElementById("hud-rpm");
+  const road = document.getElementById("road-name");
   if (speed) setText(speed, String(Math.round(speedKmh(state.car))));
-  if (lap) setText(lap, `${Math.min(state.lap.lap, track.laps)}/${track.laps}`);
   if (time) setText(time, ((now - state.startedAt) / 1000).toFixed(2));
   if (nitro) nitro.style.width = `${Math.round(state.car.nitro * 100)}%`;
-  const ranking = 1 + state.opponents.filter((o) => o.lap > state.lap.lap).length;
-  if (pos) setText(pos, String(ranking));
+  if (rpm) rpm.style.width = `${Math.round(rpmOf(state.car) * 100)}%`;
+  if (road) setText(road, nearestNamedRoad(state.car));
+  if (lap) {
+    if (state.track.kind === "freeroam") setText(lap, `探索 ${state.discovered.size}/4`);
+    else if (state.track.kind === "checkpoints") setText(lap, `檢查點 ${Math.min(state.lap.nextCheckpoint, 14)}/14`);
+    else setText(lap, `圈數 ${Math.min(state.lap.lap, state.track.laps)}/${state.track.laps}`);
+  }
   const canvas = document.getElementById("minimap") as HTMLCanvasElement | null;
   if (canvas) {
-    const actors: Array<{ x: number; y: number; color: string; ghost?: boolean }> = [
+    const actors = [
       { x: state.car.x, y: state.car.y, color: "#ffe066" },
       ...state.opponents.map((o) => ({ x: o.pose.x, y: o.pose.y, color: "#7bdff2" })),
     ];
-    if (state.single && state.ghost) {
-      const g = sampleGhost(state.ghost, now - state.startedAt);
-      if (g) actors.push({ x: g.x, y: g.y, color: "#ffffff", ghost: true });
-    }
-    drawMinimap(canvas, track, actors);
+    drawMinimap(canvas, state.track, actors, state.car.headingDeg);
   }
   updateRallyCallout();
+  const lines = document.getElementById("speedlines");
+  if (lines) lines.style.opacity = state.car.boosting ? "0.85" : "0";
 }
 
 function updateRallyCallout() {
   const node = document.getElementById("rally-callout");
   if (!node) return;
-  const here = closestOnTrack(track, state.car);
-  const callout = computeRallyCallout(track, here.s, majorCorners);
-  if (!callout || !callout.visible) {
-    if (lastRallyKey !== "hidden") {
-      node.classList.add("hidden");
-      node.style.opacity = "0";
-      lastRallyKey = "hidden";
-    }
+  if (state.track.kind === "freeroam") {
+    node.classList.add("hidden");
     return;
   }
-  const labelText = `${callout.label} ${callout.distanceM}m`;
-  const key = `visible|${callout.direction}|${callout.severity}|${labelText}`;
-  node.style.opacity = String(Math.max(0.92, callout.opacity));
-  if (key === lastRallyKey) return;
-  lastRallyKey = key;
-  node.classList.remove("hidden");
-  node.dataset.direction = callout.direction;
-  node.dataset.severity = callout.severity;
-  node.dataset.distance = String(callout.distanceM);
-  node.replaceChildren();
-  const icon = el("span", { class: "turn-callout-icon" });
-  icon.textContent = callout.icon;
-  const label = el("span", { class: "turn-callout-label" });
-  label.textContent = labelText;
-  node.append(icon, label);
-}
-
-function showBasemapToast(text: string) {
-  const node = document.getElementById("basemap-toast");
-  if (!node) return;
-  if (basemapToastTimer) window.clearTimeout(basemapToastTimer);
-  setText(node, text);
-  node.classList.remove("hidden");
-  basemapToastTimer = window.setTimeout(() => {
+  const here = closestOnTrack(state.track, state.car);
+  const callout = computeRallyCallout(state.track, here.s, detectMajorCorners(state.track));
+  if (!callout || !callout.visible) {
     node.classList.add("hidden");
-    basemapToastTimer = 0;
-  }, 3200);
+    lastRallyKey = "hidden";
+    return;
+  }
+  const labelText = `${callout.icon} ${callout.label} ${callout.distanceM}m`;
+  node.classList.remove("hidden");
+  if (labelText !== lastRallyKey) {
+    setText(node, labelText);
+    lastRallyKey = labelText;
+  }
 }
 
-function followCamera(dt: number) {
-  if (!mapHandle) return;
-  camera = stepFollowCamera(camera, state.car, track.origin, dt);
-  const street = camera.presetId === "street";
-  mapHandle.map.jumpTo({
-    center: [camera.lng, camera.lat],
-    bearing: camera.bearing,
-    pitch: camera.pitch,
-    zoom: effectiveCameraZoom(camera),
-    padding: street ? { top: 16, bottom: 168, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
-  });
-  syncCameraHud();
+function checkLandmarks() {
+  if (state.track.kind !== "freeroam") return;
+  for (const lm of Object.values(LANDMARKS)) {
+    if (state.discovered.has(lm.id)) continue;
+    if (dist(state.car, lm) < 42) {
+      state.discovered.add(lm.id);
+      showToast(`地標探索打卡 · ${lm.name}`);
+      audio.checkpoint();
+    }
+  }
 }
 
 function loop(ts: number) {
   requestAnimationFrame(loop);
-  if (state.mode !== "race" || !threeLayer) {
+  if (state.screen !== "race" || !view || !camera) {
     lastTs = ts;
+    if (view) {
+      view.stepTraffic(0.016);
+      view.render(
+        camera ?? createFollowCamera(createCar(buildTrack("freeroam"))),
+        ts,
+        0,
+        1,
+        null,
+      );
+    }
     return;
   }
   const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016);
   lastTs = ts;
-  if (input.consumeReset()) state.car = resetCar(track, state.car);
+  if (input.consumeReset()) state.car = resetCar(state.track, state.car);
+  if (input.consumeCamera()) {
+    state.cameraPreset = cycleCamera(state.cameraPreset);
+    camera = createFollowCamera(state.car, state.cameraPreset);
+  }
+  view.stepTraffic(dt);
   if (raceStarted && !state.finished) {
     const controls = input.read();
+    if (shot === "night") {
+      controls.throttle = 1;
+      controls.drift = true;
+      controls.nitro = true;
+      controls.steer = 0.55;
+    }
+    const prevCp = state.lap.nextCheckpoint;
     const prevLap = state.lap.lap;
-    state.car = stepCar(track, state.car, controls, dt, { autoAlign: input.autoAlign });
-    if (!isShortcutAttempt(track, state.lap, state.car)) {
-      state.lap = updateLapState(track, state.lap, state.car);
+    state.car = stepCar(state.track, state.car, controls, dt, view.trafficCars);
+    if (!isShortcutAttempt(state.track, state.lap, state.car)) {
+      state.lap = updateLapState(state.track, state.lap, state.car);
     }
-    const t = ts - state.startedAt;
-    state.recorder.push(t, state.car.x, state.car.y, state.car.headingDeg);
-    if (state.lap.lap !== prevLap) {
-      state.lastLapMs = ts - state.lapStartedAt;
-      state.lapStartedAt = ts;
-      audio.lap();
+    if (state.lap.nextCheckpoint !== prevCp) audio.checkpoint();
+    if (state.lap.lap !== prevLap) audio.lap();
+    const overtake = view.checkOvertake(state.car);
+    if (overtake) {
+      state.car = refillNitro(state.car, 0.12);
+      showToast("超車！");
     }
-    if (state.car.drifting) audio.drift();
+    checkLandmarks();
+    if (state.car.drifting) {
+      audio.drift();
+      view.fx.spawnSmoke(state.car.x, state.car.y);
+      view.fx.addSkid(state.car.x, state.car.y, state.car.headingDeg);
+    }
     if (state.car.boosting) audio.nitro();
+    if (state.car.spark) view.fx.spawnSpark(state.car.x, state.car.y);
+    view.fx.tick(dt);
+    state.recorder.push(ts - state.startedAt, state.car.x, state.car.y, state.car.headingDeg);
     if (state.lap.finished) {
       state.finished = true;
       audio.finish();
       const totalMs = ts - state.startedAt;
       const rec = state.recorder.finish(state.lastLapMs || totalMs, totalMs);
-      if (state.single) saveGhostIfBest(rec);
+      if (state.single && state.track.kind !== "freeroam") saveGhostIfBest(rec);
       showPodium([{ nickname: currentNickname() ?? "玩家", totalMs, place: 1 }]);
     }
-    if (!state.single && stateSender.shouldSend(ts, state.lap.finished)) {
-      sendRaceState(ts, state.lap.finished);
-    }
-  } else if (!state.single && state.finished && stateSender.shouldSend(ts, true)) {
-    sendRaceState(ts, true);
+    if (!state.single && stateSender.shouldSend(ts, state.lap.finished)) sendRaceState(ts, state.lap.finished);
   }
-  const poses: Array<{
-    id: string;
-    carId: CarId;
-    x: number;
-    y: number;
-    headingDeg: number;
-    ghost?: boolean;
-    boosting?: boolean;
-    drifting?: boolean;
-  }> = [
+  const poses = [
     {
       id: "me",
       carId: state.carId,
@@ -877,6 +670,9 @@ function loop(ts: number) {
       headingDeg: state.car.headingDeg,
       boosting: state.car.boosting,
       drifting: state.car.drifting,
+      steer: state.car.steerCurrent,
+      speed: state.car.speed,
+      brake: input.read().brake > 0,
     },
   ];
   const renderTime = Date.now() - 100;
@@ -888,27 +684,47 @@ function loop(ts: number) {
       x: sample.x,
       y: sample.y,
       headingDeg: sample.headingDeg,
+      boosting: false,
+      drifting: false,
+      steer: 0,
+      speed: "speed" in sample ? sample.speed : 0,
+      brake: false,
     });
   }
-  if (state.single && state.ghost && raceStarted) {
+  if (state.single && state.ghost && raceStarted && state.track.kind !== "freeroam") {
     const g = sampleGhost(state.ghost, ts - state.startedAt);
-    if (g) poses.push({ id: "ghost", carId: state.carId, x: g.x, y: g.y, headingDeg: g.headingDeg, ghost: true });
+    if (g) {
+      poses.push({
+        id: "ghost",
+        carId: state.carId,
+        x: g.x,
+        y: g.y,
+        headingDeg: g.headingDeg,
+        boosting: false,
+        drifting: false,
+        steer: 0,
+        speed: 0,
+        brake: false,
+      });
+    }
   }
-  threeLayer.syncCars(poses);
-  threeLayer.setActiveCheckpoint(state.lap.nextCheckpoint);
-  threeLayer.updateGuidance(ts);
-  audio.setEngine(state.car.speed, state.car.boosting, raceStarted && !state.finished);
-  followCamera(dt);
+  view.syncActors(poses, dt);
+  camera = stepFollowCamera(camera, state.car, dt, state.car.boosting);
+  const next = state.track.checkpoints.find((c) => c.id === state.lap.nextCheckpoint) ?? null;
+  const carS = state.track.nodes.length > 1 ? closestOnTrack(state.track, state.car).s : 0;
+  view.render(camera, ts, carS, state.lap.nextCheckpoint, next);
   updateHud(ts);
 }
 
 async function boot() {
+  ensureView();
   renderHome();
   mp.connect();
-  try {
-    await ensureMap();
-  } catch {
-    state.usedFallback = true;
+  if (shot === "roundabout" || shot === "night" || shot === "mobile") {
+    state.nickname = "鏡頭";
+    if (shot === "mobile") state.modeId = "freeroam";
+    beginRace(false);
+    raceStarted = true;
   }
   requestAnimationFrame(loop);
 }

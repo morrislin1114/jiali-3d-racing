@@ -7,32 +7,40 @@ export type CarDef = {
   body: number;
   accent: number;
   cabin: number;
+  rim: number;
+  caliper: number;
 };
 
 export const CARS: CarDef[] = [
   {
     id: "saltwind",
     name: "鹽風號",
-    blurb: "海線低風阻車身，轉向俐落。",
-    body: 0x1f8a8a,
-    accent: 0xf4f1de,
-    cabin: 0x12343b,
+    blurb: "珍珠白車身搭配鹽風青飾條，轉向俐落。",
+    body: 0xf4f6f8,
+    accent: 0x1ca3b8,
+    cabin: 0x1c2533,
+    rim: 0xcfd6de,
+    caliper: 0x1ca3b8,
   },
   {
     id: "cane",
     name: "蔗香號",
-    blurb: "糖業小鎮配色，加速厚實。",
-    body: 0xc44536,
-    accent: 0xf2c14e,
-    cabin: 0x3d1f1a,
+    blurb: "糖業小鎮橘黑塗裝，金框輪圈，加速厚實。",
+    body: 0xe87a24,
+    accent: 0x1e2024,
+    cabin: 0x1c2533,
+    rim: 0xd4a74a,
+    caliper: 0xd4a74a,
   },
   {
     id: "nightmarket",
     name: "夜市閃",
-    blurb: "夜間霓虹塗裝，氮氣回充快。",
+    blurb: "夜市霓虹紫粉塗裝，青色卡鉗，氮氣回充快。",
     body: 0x7b2cbf,
-    accent: 0xffe066,
-    cabin: 0x1a1028,
+    accent: 0xff2a85,
+    cabin: 0x1c2533,
+    rim: 0xd8dee8,
+    caliper: 0x00f0ff,
   },
 ];
 

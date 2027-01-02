@@ -1,5 +1,6 @@
-import { clamp, headingToVec, wrapAngle, type XY } from "./geo";
-import { closestOnTrack, resetPose, type TrackRuntime } from "./track";
+import { clamp, headingToVec, type XY } from "./geo";
+import { resolveTrafficBump, resolveWorldCollision } from "../world/collision";
+import { resetPose, type TrackRuntime } from "./track";
 
 export type Controls = {
   throttle: number;
@@ -14,35 +15,35 @@ export type CarState = {
   y: number;
   headingDeg: number;
   speed: number;
+  vx: number;
+  vy: number;
   nitro: number;
   drifting: boolean;
   boosting: boolean;
   steerCurrent: number;
+  driftCharge: number;
+  spark: boolean;
+  wallHit: boolean;
 };
 
-export type StepOptions = {
-  autoAlign?: boolean;
-};
+export type TrafficPose = { x: number; y: number };
 
 export const PHYSICS = {
   maxSpeed: 34.5,
   nitroMaxSpeed: 43.1,
   reverseSpeed: -10,
-  accel: 16.5,
-  brake: 26,
-  drag: 0.52,
-  steerRate: 78,
-  driftSteer: 112,
-  steerSmooth: 7.4,
-  grip: 10,
-  driftGrip: 3.2,
-  nitroBoost: 14,
-  nitroDrain: 0.38,
-  nitroCharge: 0.22,
-  wallBounce: 0.82,
-  wallAlign: 0.22,
-  lanePadM: 2.4,
-  autoAlignGain: 1.85,
+  accel: 18.2,
+  brake: 28,
+  drag: 0.48,
+  steerRate: 86,
+  driftSteer: 124,
+  steerSmooth: 8.2,
+  grip: 11.5,
+  driftGrip: 2.6,
+  nitroBoost: 15.5,
+  nitroDrain: 0.36,
+  nitroCharge: 0.18,
+  driftReleaseBoost: 6.4,
 };
 
 export function approachSteer(current: number, target: number, dt: number, rate = PHYSICS.steerSmooth): number {
@@ -50,22 +51,24 @@ export function approachSteer(current: number, target: number, dt: number, rate 
   return current + (clamp(target, -1, 1) - current) * t;
 }
 
-export function laneHalfWidth(track: TrackRuntime): number {
-  return track.widthM / 2 + PHYSICS.lanePadM;
-}
-
 export function createCar(track: TrackRuntime, slot = 0): CarState {
   const side = (slot - 1) * 3.2;
   const dir = headingToVec(track.start.headingDeg + 90);
+  const heading = track.start.headingDeg;
   return {
     x: track.start.x + dir.x * side,
     y: track.start.y + dir.y * side,
-    headingDeg: track.start.headingDeg,
+    headingDeg: heading,
     speed: 0,
-    nitro: 0.35,
+    vx: 0,
+    vy: 0,
+    nitro: 0.4,
     drifting: false,
     boosting: false,
     steerCurrent: 0,
+    driftCharge: 0,
+    spark: false,
+    wallHit: false,
   };
 }
 
@@ -74,98 +77,128 @@ export function stepCar(
   car: CarState,
   controls: Controls,
   dt: number,
-  options: StepOptions = {},
+  traffic: TrafficPose[] = [],
 ): CarState {
-  const next = { ...car, steerCurrent: car.steerCurrent ?? 0 };
-  const autoAlign = options.autoAlign !== false;
+  const next: CarState = { ...car, spark: false, wallHit: false };
   next.steerCurrent = approachSteer(next.steerCurrent, controls.steer, dt);
   const steer = next.steerCurrent;
-  const absSpeed = Math.abs(next.speed);
-  next.drifting = controls.drift && absSpeed > 12 && Math.abs(steer) > 0.15;
-  next.boosting = controls.nitro && next.nitro > 0.02 && next.speed > 4;
+  const absSpeed = Math.hypot(next.vx, next.vy);
+  const wasDrifting = next.drifting;
+  next.drifting = controls.drift && absSpeed > 11 && Math.abs(steer) > 0.12;
+  next.boosting = controls.nitro && next.nitro > 0.02 && absSpeed > 3.5;
 
-  if (controls.throttle > 0) next.speed += PHYSICS.accel * controls.throttle * dt;
+  const headingNow = headingToVec(next.headingDeg);
+  let throttleSpeed = next.vx * headingNow.x + next.vy * headingNow.y;
+  if (Math.abs(throttleSpeed) < 0.2) throttleSpeed = next.speed;
+  if (controls.throttle > 0) throttleSpeed += PHYSICS.accel * controls.throttle * dt;
   if (controls.brake > 0) {
-    if (next.speed > 0.4) next.speed -= PHYSICS.brake * controls.brake * dt;
-    else next.speed -= PHYSICS.accel * 0.45 * controls.brake * dt;
+    if (throttleSpeed > 0.4) throttleSpeed -= PHYSICS.brake * controls.brake * dt;
+    else throttleSpeed -= PHYSICS.accel * 0.45 * controls.brake * dt;
   }
-  next.speed -= next.speed * PHYSICS.drag * dt;
+  throttleSpeed -= throttleSpeed * PHYSICS.drag * dt;
   if (next.boosting) {
-    next.speed += PHYSICS.nitroBoost * dt;
+    throttleSpeed += PHYSICS.nitroBoost * dt;
     next.nitro = Math.max(0, next.nitro - PHYSICS.nitroDrain * dt);
   }
   if (next.drifting) {
     next.nitro = Math.min(1, next.nitro + PHYSICS.nitroCharge * dt);
-    next.speed *= 1 - 0.18 * dt;
+    next.driftCharge = Math.min(1, next.driftCharge + dt * 0.55);
+    throttleSpeed *= 1 - 0.12 * dt;
+  } else if (wasDrifting && next.driftCharge > 0.18) {
+    throttleSpeed += PHYSICS.driftReleaseBoost * next.driftCharge;
+    next.driftCharge = 0;
+  } else {
+    next.driftCharge = Math.max(0, next.driftCharge - dt * 0.8);
   }
   const cap = next.boosting ? PHYSICS.nitroMaxSpeed : PHYSICS.maxSpeed;
-  next.speed = clamp(next.speed, PHYSICS.reverseSpeed, cap);
+  throttleSpeed = clamp(throttleSpeed, PHYSICS.reverseSpeed, cap);
 
   const steerRate = next.drifting ? PHYSICS.driftSteer : PHYSICS.steerRate;
-  const highSpeedEase = 1 - clamp((absSpeed - 22) / 48, 0, 0.26);
-  const steerScale = clamp(absSpeed / 9, 0.18, 1) * highSpeedEase;
-  next.headingDeg += steer * steerRate * steerScale * dt * Math.sign(next.speed || 1);
+  const highSpeedEase = 1 - clamp((absSpeed - 22) / 48, 0, 0.24);
+  const steerScale = clamp(absSpeed / 8, 0.2, 1) * highSpeedEase;
+  next.headingDeg += steer * steerRate * steerScale * dt * Math.sign(throttleSpeed || 1);
 
-  const headingRad = (next.headingDeg * Math.PI) / 180;
   const forward = headingToVec(next.headingDeg);
   const grip = next.drifting ? PHYSICS.driftGrip : PHYSICS.grip;
-  const desiredVx = forward.x * next.speed;
-  const desiredVy = forward.y * next.speed;
-  const vx = desiredVx;
-  const vy = desiredVy;
-  next.x += vx * dt;
-  next.y += vy * dt;
-  void headingRad;
-  void grip;
+  const desiredVx = forward.x * throttleSpeed;
+  const desiredVy = forward.y * throttleSpeed;
+  const blend = 1 - Math.exp(-grip * dt);
+  next.vx += (desiredVx - next.vx) * blend;
+  next.vy += (desiredVy - next.vy) * blend;
+  next.x += next.vx * dt;
+  next.y += next.vy * dt;
 
-  const hit = closestOnTrack(track, next);
-  const half = laneHalfWidth(track);
-
-  if (autoAlign && absSpeed > 3.2) {
-    const edge = hit.distM / half;
-    const err = wrapAngle(((hit.headingDeg - next.headingDeg) * Math.PI) / 180);
-    const nearEdge = edge > 0.42;
-    const corner = Math.abs(err) > 0.16;
-    if (nearEdge || corner) {
-      const gain = PHYSICS.autoAlignGain * (nearEdge ? 1.15 : 0.62) * (corner ? 1.2 : 1);
-      const step = clamp(gain * dt, 0, 0.16);
-      next.headingDeg += ((err * 180) / Math.PI) * step;
+  const world = resolveWorldCollision(next.x, next.y, next.vx, next.vy, track);
+  next.x = world.x;
+  next.y = world.y;
+  next.vx = world.vx;
+  next.vy = world.vy;
+  next.wallHit = world.hit;
+  next.spark = world.spark;
+  if (world.hit) {
+    const slideSpeed = Math.hypot(next.vx, next.vy);
+    if (slideSpeed > 1.2) {
+      const slideHeading = (Math.atan2(next.vx, next.vy) * 180) / Math.PI;
+      next.headingDeg = slideHeading;
     }
   }
 
-  if (hit.distM > half) {
-    const nx = (next.x - hit.point.x) / (hit.distM || 1);
-    const ny = (next.y - hit.point.y) / (hit.distM || 1);
-    const overflow = hit.distM - half + 0.12;
-    next.x -= nx * overflow;
-    next.y -= ny * overflow;
-    next.speed *= PHYSICS.wallBounce;
-    const align = hit.headingDeg;
-    const delta = wrapAngle(((align - next.headingDeg) * Math.PI) / 180);
-    next.headingDeg += ((delta * 180) / Math.PI) * PHYSICS.wallAlign;
-    if (Math.abs(next.speed) < 1.2) {
-      const pose = resetPose(track, next);
-      next.x = pose.x;
-      next.y = pose.y;
-      next.headingDeg = pose.headingDeg;
-      next.speed = Math.max(next.speed, 4);
-      next.steerCurrent = 0;
+  for (const t of traffic) {
+    const bump = resolveTrafficBump(next.x, next.y, next.vx, next.vy, t.x, t.y);
+    next.x = bump.x;
+    next.y = bump.y;
+    next.vx = bump.vx;
+    next.vy = bump.vy;
+    if (bump.hit) {
+      next.wallHit = true;
+      next.spark = next.spark || bump.spark;
     }
+  }
+
+  next.speed = Math.hypot(next.vx, next.vy) * Math.sign(throttleSpeed || 1);
+  if (Math.abs(next.speed) < 0.15 && controls.throttle === 0 && controls.brake === 0) {
+    next.vx *= 0.8;
+    next.vy *= 0.8;
+    next.speed = 0;
   }
   return next;
 }
 
 export function speedKmh(car: CarState): number {
-  return Math.abs(car.speed) * 3.6;
+  return Math.hypot(car.vx, car.vy) * 3.6;
+}
+
+export function rpmOf(car: CarState): number {
+  const kmh = speedKmh(car);
+  const gear = kmh < 30 ? 1 : kmh < 55 ? 2 : kmh < 85 ? 3 : kmh < 115 ? 4 : 5;
+  const span = [0, 30, 55, 85, 115, 160][gear];
+  const prev = [0, 0, 30, 55, 85, 115][gear];
+  return clamp((kmh - prev) / Math.max(1, span - prev), 0.12, 1);
 }
 
 export function resetCar(track: TrackRuntime, car: CarState): CarState {
   const pose = resetPose(track, car);
-  return { ...car, ...pose, speed: 0, drifting: false, boosting: false, steerCurrent: 0 };
+  return {
+    ...car,
+    ...pose,
+    speed: 0,
+    vx: 0,
+    vy: 0,
+    drifting: false,
+    boosting: false,
+    steerCurrent: 0,
+    driftCharge: 0,
+    spark: false,
+    wallHit: false,
+  };
 }
 
 export function emptyControls(): Controls {
   return { throttle: 0, brake: 0, steer: 0, drift: false, nitro: false };
+}
+
+export function refillNitro(car: CarState, amount: number): CarState {
+  return { ...car, nitro: clamp(car.nitro + amount, 0, 1) };
 }
 
 export type { XY };

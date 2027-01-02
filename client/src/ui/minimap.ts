@@ -1,3 +1,4 @@
+import { OSM, LANDMARKS, networkExtent } from "../world/osm";
 import type { TrackRuntime } from "../game/track";
 
 export type MinimapProjection = {
@@ -48,29 +49,64 @@ export function projectMinimapPoint(proj: MinimapProjection, x: number, y: numbe
   };
 }
 
+const EXTENT_NODES = (() => {
+  const e = networkExtent();
+  return [
+    { x: e.minX, y: e.minY },
+    { x: e.maxX, y: e.maxY },
+  ];
+})();
+
 export function drawMinimap(
   canvas: HTMLCanvasElement,
   track: TrackRuntime,
   actors: Array<{ x: number; y: number; color: string; ghost?: boolean }>,
+  headingDeg = 0,
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = "#0b1720";
+  ctx.fillStyle = "#0b1220";
   ctx.fillRect(0, 0, w, h);
-  const proj = computeMinimapProjection(track.nodes, w, h, 10);
+  const proj = computeMinimapProjection(EXTENT_NODES, w, h, 8);
   const tx = (x: number) => proj.offsetX + (x - proj.minX) * proj.scale;
   const ty = (y: number) => proj.offsetY + (proj.maxY - y) * proj.scale;
-  ctx.strokeStyle = "#f2c14e";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  track.nodes.forEach((n, i) => {
-    if (i === 0) ctx.moveTo(tx(n.x), ty(n.y));
-    else ctx.lineTo(tx(n.x), ty(n.y));
-  });
-  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  ctx.rotate((-headingDeg * Math.PI) / 180);
+  ctx.translate(-w / 2, -h / 2);
+
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "#6d7c8f";
+  for (const road of OSM.roads) {
+    ctx.beginPath();
+    for (let i = 0; i < road.p.length; i += 2) {
+      const x = tx(road.p[i]);
+      const y = ty(road.p[i + 1]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  if (track.nodes.length > 1) {
+    ctx.strokeStyle = "#f2c14e";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    track.nodes.forEach((n, i) => {
+      if (i === 0) ctx.moveTo(tx(n.x), ty(n.y));
+      else ctx.lineTo(tx(n.x), ty(n.y));
+    });
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#ffc857";
+  for (const lm of Object.values(LANDMARKS)) {
+    ctx.beginPath();
+    ctx.arc(tx(lm.x), ty(lm.y), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
   for (const a of actors) {
     ctx.fillStyle = a.color;
     ctx.globalAlpha = a.ghost ? 0.45 : 1;
@@ -79,4 +115,5 @@ export function drawMinimap(
     ctx.fill();
     ctx.globalAlpha = 1;
   }
+  ctx.restore();
 }
