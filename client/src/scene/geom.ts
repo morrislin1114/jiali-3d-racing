@@ -26,7 +26,7 @@ export function canvasTexture(canvas: HTMLCanvasElement, repeat = 1): THREE.Canv
 export function asphaltTexture(): THREE.CanvasTexture {
   const canvas = makeCanvas(256);
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#343840";
+  ctx.fillStyle = "#3B404A";
   ctx.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 1800; i++) {
     const v = 40 + Math.random() * 28;

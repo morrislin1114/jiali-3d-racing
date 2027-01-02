@@ -87,7 +87,7 @@ function buildRoads(theme: ThemePalette) {
       if (len < 0.4) continue;
       const nx = -dy / len;
       const ny = dx / len;
-      const y = 0.04;
+      const y = 0.05;
       pushQuad(
         asphaltPos, asphaltNrm, asphaltUv, asphaltIdx,
         xz(a.x + nx * half, a.y + ny * half, y),
@@ -100,18 +100,18 @@ function buildRoads(theme: ThemePalette) {
       if (sw > 0) {
         pushQuad(
           walkPos, walkNrm, walkUv, walkIdx,
-          xz(a.x + nx * (half + sw), a.y + ny * (half + sw), 0.08),
-          xz(a.x + nx * half, a.y + ny * half, 0.08),
-          xz(b.x + nx * half, b.y + ny * half, 0.08),
-          xz(b.x + nx * (half + sw), b.y + ny * (half + sw), 0.08),
+          xz(a.x + nx * (half + sw), a.y + ny * (half + sw), 0.18),
+          xz(a.x + nx * half, a.y + ny * half, 0.18),
+          xz(b.x + nx * half, b.y + ny * half, 0.18),
+          xz(b.x + nx * (half + sw), b.y + ny * (half + sw), 0.18),
           up,
         );
         pushQuad(
           walkPos, walkNrm, walkUv, walkIdx,
-          xz(a.x - nx * half, a.y - ny * half, 0.08),
-          xz(a.x - nx * (half + sw), a.y - ny * (half + sw), 0.08),
-          xz(b.x - nx * (half + sw), b.y - ny * (half + sw), 0.08),
-          xz(b.x - nx * half, b.y - ny * half, 0.08),
+          xz(a.x - nx * half, a.y - ny * half, 0.18),
+          xz(a.x - nx * (half + sw), a.y - ny * (half + sw), 0.18),
+          xz(b.x - nx * (half + sw), b.y - ny * (half + sw), 0.18),
+          xz(b.x - nx * half, b.y - ny * half, 0.18),
           up,
         );
       }
@@ -147,7 +147,7 @@ function buildRoads(theme: ThemePalette) {
     polygonOffset: true,
     polygonOffsetFactor: -1,
     side: THREE.DoubleSide,
-    emissive: theme.id === "night" ? "#1D212B" : "#000000",
+    emissive: theme.id === "night" ? "#272D3B" : "#000000",
     emissiveIntensity: theme.id === "night" ? 0.22 : 0,
   });
   const walk = new THREE.MeshStandardMaterial({ color: theme.sidewalk, roughness: 0.9, side: THREE.DoubleSide });
@@ -191,8 +191,8 @@ function buildBuildings(theme: ThemePalette) {
       const n = new THREE.Vector3(dy / len, 0, dx / len);
       pushQuad(
         pos, nrm, uv, idx,
-        xz(a.x, a.y, 0),
-        xz(c.x, c.y, 0),
+        xz(a.x, a.y, 3.1),
+        xz(c.x, c.y, 3.1),
         xz(c.x, c.y, h),
         xz(a.x, a.y, h),
         n,
@@ -211,7 +211,16 @@ function buildBuildings(theme: ThemePalette) {
       const dy = c.y - a.y;
       const len = Math.hypot(dx, dy) || 1;
       const n = new THREE.Vector3(dy / len, 0, dx / len);
-      pushQuad(ap, an, au, ai, xz(a.x, a.y, 0), xz(c.x, c.y, 0), xz(c.x, c.y, 3.1), xz(a.x, a.y, 3.1), n);
+      const ix = n.x * 0.06;
+      const iz = n.z * 0.06;
+      pushQuad(
+        ap, an, au, ai,
+        xz(a.x - ix, a.y + iz, 0),
+        xz(c.x - ix, c.y + iz, 0),
+        xz(c.x - ix, c.y + iz, 3.1),
+        xz(a.x - ix, a.y + iz, 3.1),
+        n,
+      );
     }
     arcade.push(geoFrom(ap, an, au, ai));
     const rp: number[] = [];
@@ -372,7 +381,7 @@ function buildLights(theme: ThemePalette) {
     light.position.set(spots[i * 7 % spots.length].x, 5.4, -spots[i * 7 % spots.length].y);
     lamps.push(light);
   }
-  return { poles, bulbs, lamps, bulbMat: bulbs.material as THREE.MeshStandardMaterial };
+  return { poles, bulbs, lamps, spots, bulbMat: bulbs.material as THREE.MeshStandardMaterial };
 }
 
 function buildSigns() {
@@ -440,7 +449,9 @@ export function createWorld(themeId: ThemeId): WorldHandles {
   const elev = THREE.MathUtils.degToRad(theme.keyElevationDeg);
   sun.position.set(Math.cos(elev) * 180, Math.sin(elev) * 180, 80);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0008;
+  sun.shadow.normalBias = 0.04;
   sun.shadow.camera.near = 10;
   sun.shadow.camera.far = 420;
   sun.shadow.camera.left = -80;
@@ -448,6 +459,7 @@ export function createWorld(themeId: ThemeId): WorldHandles {
   sun.shadow.camera.top = 80;
   sun.shadow.camera.bottom = -80;
   scene.add(sun);
+  scene.add(sun.target);
 
   const extent = networkExtent();
   const ground = new THREE.Mesh(
@@ -474,6 +486,35 @@ export function createWorld(themeId: ThemeId): WorldHandles {
   for (const lamp of lights.lamps) scene.add(lamp);
   scene.add(buildSigns());
   scene.add(buildWaterTowers());
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(13.2, 22.4, 64),
+    roads.asphalt,
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.045;
+  ring.receiveShadow = true;
+  scene.add(ring);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: theme.streetlightHalo,
+    transparent: true,
+    opacity: themeId === "night" ? 0.35 : 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const haloGeo = new THREE.CircleGeometry(3.4, 16);
+  const haloCount = Math.max(1, Math.min(160, lights.spots.length));
+  const halos = new THREE.InstancedMesh(haloGeo, haloMat, haloCount);
+  const haloDummy = new THREE.Object3D();
+  for (let i = 0; i < haloCount; i++) {
+    const spot = lights.spots[i % lights.spots.length];
+    haloDummy.position.set(spot.x, 0.06, -spot.y);
+    haloDummy.rotation.x = -Math.PI / 2;
+    haloDummy.updateMatrix();
+    halos.setMatrixAt(i, haloDummy.matrix);
+  }
+  halos.instanceMatrix.needsUpdate = true;
+  halos.frustumCulled = false;
+  scene.add(halos);
   const landmarks = createLandmarks(themeId === "night");
   scene.add(landmarks);
 
@@ -493,8 +534,10 @@ export function createWorld(themeId: ThemeId): WorldHandles {
     roads.asphalt.color.set(next.asphalt);
     roads.asphalt.roughness = next.asphaltRoughness;
     roads.asphalt.metalness = next.asphaltMetalness;
-    roads.asphalt.emissive.set(id === "night" ? "#1D212B" : "#000000");
-    roads.asphalt.emissiveIntensity = id === "night" ? 0.22 : 0;
+    roads.asphalt.emissive.set(id === "night" ? "#272D3B" : "#000000");
+    roads.asphalt.emissiveIntensity = id === "night" ? 0.18 : 0;
+    haloMat.opacity = id === "night" ? 0.35 : 0;
+    haloMat.color.set(next.streetlightHalo);
     roads.walk.color.set(next.sidewalk);
     roads.yellow.color.set(next.yellowLine);
     roads.yellow.emissive.set(next.yellowEmissive);
@@ -502,8 +545,10 @@ export function createWorld(themeId: ThemeId): WorldHandles {
     (ground.material as THREE.MeshStandardMaterial).color.set(next.ground);
     buildings.arcadeMat.color.set(next.buildingArcade);
     buildings.roofMat.color.set(next.metalRoof);
+    const prevMap = buildings.facade.map;
     const win = windowTexture(next.windowLitRatio, next.windowLitA, next.windowLitB, id === "night");
     buildings.facade.map = win;
+    if (prevMap && prevMap !== win) prevMap.dispose();
     buildings.facade.emissiveMap = win;
     buildings.facade.emissive.set(id === "night" ? next.windowLitA : "#000000");
     buildings.facade.emissiveIntensity = id === "night" ? 0.55 : 0.04;

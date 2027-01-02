@@ -59,6 +59,7 @@ export function createFx(): FxHandles {
         (s.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, s.life * 0.5);
         if (s.life <= 0) {
           group.remove(s.mesh);
+          (s.mesh.material as THREE.Material).dispose();
           smoke.splice(i, 1);
         }
       }

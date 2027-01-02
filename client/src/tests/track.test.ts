@@ -25,6 +25,9 @@ describe("Jiali courses on the real OSM network", () => {
     const course = buildCourse("checkpoints14");
     expect(course.checkpoints).toHaveLength(14);
     expect(course.mode.medals?.gold).toBeGreaterThan(0);
+    const start = course.start;
+    const first = course.checkpoints[0];
+    expect(Math.hypot(first.x - start.x, first.y - start.y)).toBeGreaterThanOrEqual(45);
   });
 
   it("requires checkpoints in order before finishing a circuit", () => {

@@ -175,8 +175,13 @@ export function buildCourse(id: ModeId): BuiltCourse {
   const checkpoints: BuiltCourse["checkpoints"] = [];
   if (mode.kind === "checkpoints") {
     const marks = modeWaypoints(id);
+    const startPt = nodes[0] ?? snap(marks[0]);
     for (let i = 0; i < 14; i++) {
-      const p = snap(marks[Math.min(i, marks.length - 1)]);
+      let p = snap(marks[Math.min(i, marks.length - 1)]);
+      if (i === 0) {
+        const ahead = nodes.find((n) => dist(startPt, n) >= 45) ?? nodes[Math.min(nodes.length - 1, 12)];
+        if (ahead && dist(startPt, p) < 45) p = { x: ahead.x, y: ahead.y };
+      }
       checkpoints.push({
         id: i + 1,
         x: p.x,

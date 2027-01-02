@@ -17,6 +17,8 @@ export class InputController {
     this.autoAccel = false;
     this.steerMode = this.isTouch ? "slide" : "buttons";
     window.addEventListener("keydown", (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       const k = e.key.toLowerCase();
       this.keys.add(k);
       if (k === "c") this.cameraQueued = true;

@@ -8,7 +8,7 @@ import { createGuidance, type GuidanceHandles } from "./guidance";
 import { tickLandmarks } from "./landmarks";
 import { THEMES, type ThemeId } from "./themes";
 import { createTraffic, detectOvertake, stepTraffic, syncTrafficMeshes, type TrafficCar } from "./traffic";
-import { createVehicle, poseVehicle, type VehicleRig } from "./vehicle";
+import { createVehicle, disposeVehicle, poseVehicle, type VehicleRig } from "./vehicle";
 import { createWorld, placeSkyDisc, type WorldHandles } from "./world";
 
 export type ActorPose = {
@@ -25,6 +25,16 @@ export type ActorPose = {
   brake?: boolean;
 };
 
+function disposeGuidance(group: THREE.Group) {
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const mat = mesh.material;
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else if (mat) mat.dispose();
+  });
+}
+
 export class GameView {
   renderer: THREE.WebGLRenderer;
   camera: THREE.PerspectiveCamera;
@@ -34,9 +44,11 @@ export class GameView {
   trafficCars: TrafficCar[] = [];
   private sedan: THREE.InstancedMesh;
   private truck: THREE.InstancedMesh;
+  private trafficLights: THREE.InstancedMesh;
   private vehicles = new Map<string, VehicleRig>();
   private theme: ThemeId;
   private canvas: HTMLCanvasElement;
+  private trackKey = "";
 
   constructor(host: HTMLElement, theme: ThemeId) {
     this.theme = theme;
@@ -60,7 +72,8 @@ export class GameView {
     this.trafficCars = traffic.cars;
     this.sedan = traffic.sedan;
     this.truck = traffic.truck;
-    this.world.scene.add(this.sedan, this.truck);
+    this.trafficLights = traffic.lights;
+    this.world.scene.add(this.sedan, this.truck, this.trafficLights);
     this.resize();
     window.addEventListener("resize", () => this.resize());
   }
@@ -72,9 +85,15 @@ export class GameView {
   }
 
   setTrack(track: TrackRuntime) {
-    if (this.guidance) this.world.scene.remove(this.guidance.group);
+    const key = `${track.modeId}:${track.nodes.length}:${track.checkpoints.length}`;
+    if (this.trackKey === key && this.guidance) return;
+    if (this.guidance) {
+      this.world.scene.remove(this.guidance.group);
+      disposeGuidance(this.guidance.group);
+    }
     this.guidance = createGuidance(track);
     this.world.scene.add(this.guidance.group);
+    this.trackKey = key;
   }
 
   resize() {
@@ -90,7 +109,11 @@ export class GameView {
     for (const a of actors) {
       seen.add(a.id);
       let rig = this.vehicles.get(a.id);
-      if (!rig) {
+      if (!rig || rig.carId !== a.carId || rig.ghost !== !!a.ghost) {
+        if (rig) {
+          this.world.scene.remove(rig.group);
+          disposeVehicle(rig);
+        }
         rig = createVehicle(a.carId, a.ghost);
         this.vehicles.set(a.id, rig);
         this.world.scene.add(rig.group);
@@ -112,6 +135,7 @@ export class GameView {
     for (const [id, rig] of this.vehicles) {
       if (!seen.has(id)) {
         this.world.scene.remove(rig.group);
+        disposeVehicle(rig);
         this.vehicles.delete(id);
       }
     }
@@ -119,7 +143,7 @@ export class GameView {
 
   stepTraffic(dt: number) {
     stepTraffic(this.trafficCars, dt);
-    syncTrafficMeshes(this.trafficCars, this.sedan, this.truck);
+    syncTrafficMeshes(this.trafficCars, this.sedan, this.truck, this.trafficLights);
   }
 
   checkOvertake(car: CarState) {
@@ -141,5 +165,12 @@ export class GameView {
     this.guidance?.tick(now, carS);
     if (target && this.guidance) this.guidance.pointArrow(cam.x, cam.y, cam.headingDeg, target.x, target.y);
     this.renderer.render(this.world.scene, this.camera);
+  }
+
+  dispose() {
+    for (const rig of this.vehicles.values()) disposeVehicle(rig);
+    this.vehicles.clear();
+    if (this.guidance) disposeGuidance(this.guidance.group);
+    this.renderer.dispose();
   }
 }

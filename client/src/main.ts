@@ -397,7 +397,12 @@ function hud() {
     input.autoAccel = !input.autoAccel;
     auto.textContent = input.autoAccel ? "自動加速：開" : "自動加速：關";
   });
-  settingsPop.append(themeBtn, auto);
+  const lobbyBtn = el("button", { "data-testid": "return-lobby", text: "返回大廳" });
+  lobbyBtn.addEventListener("click", () => {
+    state.screen = "home";
+    renderHome();
+  });
+  settingsPop.append(themeBtn, auto, lobbyBtn);
   settingsBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     settingsPop.classList.toggle("hidden");
@@ -438,7 +443,7 @@ function hud() {
     id: "steer-bar",
     "data-testid": "steer-bar",
   });
-  steerBar.append(el("span", { text: "滑動轉向" }), el("div", { class: "steer-knob" }));
+  steerBar.append(el("span", { class: "steer-hint", text: "滑動轉向" }), el("div", { class: "steer-knob" }));
 
   const count = el("div", { class: "countdown hidden", id: "countdown" });
   const banner = el("div", { class: "banner hidden", id: "banner" });
@@ -501,10 +506,12 @@ function beginRace(withCountdown: boolean) {
   lastRallyKey = "";
   ui.replaceChildren(hud(), licensesModal());
   if (shot === "roundabout") {
-    state.car.x = LANDMARKS.roundabout.x + 10;
-    state.car.y = LANDMARKS.roundabout.y - 26;
-    state.car.headingDeg = -12;
+    state.car.x = LANDMARKS.roundabout.x + 18;
+    state.car.y = LANDMARKS.roundabout.y - 8;
+    state.car.headingDeg = 70;
     camera = createFollowCamera(state.car, "chase");
+    camera.height = 6.4;
+    camera.distance = 13;
   }
   if (shot === "night") {
     state.theme = "night";
@@ -661,7 +668,19 @@ function loop(ts: number) {
     }
     if (!state.single && stateSender.shouldSend(ts, state.lap.finished)) sendRaceState(ts, state.lap.finished);
   }
-  const poses = [
+  const poses: Array<{
+    id: string;
+    carId: CarId;
+    x: number;
+    y: number;
+    headingDeg: number;
+    ghost?: boolean;
+    boosting: boolean;
+    drifting: boolean;
+    steer: number;
+    speed: number;
+    brake: boolean;
+  }> = [
     {
       id: "me",
       carId: state.carId,
@@ -700,6 +719,7 @@ function loop(ts: number) {
         x: g.x,
         y: g.y,
         headingDeg: g.headingDeg,
+        ghost: true,
         boosting: false,
         drifting: false,
         steer: 0,
@@ -714,6 +734,13 @@ function loop(ts: number) {
   const carS = state.track.nodes.length > 1 ? closestOnTrack(state.track, state.car).s : 0;
   view.render(camera, ts, carS, state.lap.nextCheckpoint, next);
   updateHud(ts);
+  (window as unknown as { __JIALI_DEBUG__?: unknown }).__JIALI_DEBUG__ = {
+    screen: state.screen,
+    modeId: state.modeId,
+    nextCheckpoint: state.lap.nextCheckpoint,
+    traffic: view.trafficCars.map((c) => ({ x: c.x, y: c.y, speed: c.speed })),
+    car: { x: state.car.x, y: state.car.y, headingDeg: state.car.headingDeg },
+  };
 }
 
 async function boot() {

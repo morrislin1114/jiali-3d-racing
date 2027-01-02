@@ -75,7 +75,19 @@ export function createGuidance(track: TrackRuntime): GuidanceHandles {
     );
     arch.position.set(cp.x, 0.2, -cp.y);
     arch.userData.cp = cp.id;
-    group.add(arch);
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.9, 28, 10, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x7cf0ff,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    pillar.position.set(cp.x, 14, -cp.y);
+    pillar.userData.cp = cp.id;
+    group.add(arch, pillar);
     arches.push(arch);
   }
 
@@ -84,7 +96,7 @@ export function createGuidance(track: TrackRuntime): GuidanceHandles {
     new THREE.ConeGeometry(0.7, 2.4, 8),
     new THREE.MeshBasicMaterial({ color: 0xffe066 }),
   );
-  shaft.rotation.x = Math.PI / 2;
+  shaft.rotation.x = -Math.PI / 2;
   arrow.add(shaft);
   arrow.visible = track.kind !== "freeroam";
   group.add(arrow);

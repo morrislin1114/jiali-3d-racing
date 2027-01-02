@@ -41,10 +41,6 @@ function worstBuilding(x: number, y: number): { nx: number; ny: number; push: nu
         nx = -nx;
         ny = -ny;
       }
-      if (inside) {
-        nx = -nx;
-        ny = -ny;
-      }
     }
     const push = inside ? edge.distM + RADIUS + 0.12 : RADIUS - edge.distM + 0.08;
     if (!worst || push > worst.push) worst = { nx, ny, push };
