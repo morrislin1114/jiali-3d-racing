@@ -179,8 +179,11 @@ export function buildCourse(id: ModeId): BuiltCourse {
     for (let i = 0; i < 14; i++) {
       let p = snap(marks[Math.min(i, marks.length - 1)]);
       if (i === 0) {
-        const ahead = nodes.find((n) => dist(startPt, n) >= 45) ?? nodes[Math.min(nodes.length - 1, 12)];
-        if (ahead && dist(startPt, p) < 45) p = { x: ahead.x, y: ahead.y };
+        const ahead =
+          nodes.find((n) => n.s >= 45 && dist(startPt, n) >= 45) ??
+          nodes.find((n) => dist(startPt, n) >= 45) ??
+          nodes[Math.min(nodes.length - 1, 12)];
+        if (ahead) p = { x: ahead.x, y: ahead.y };
       }
       checkpoints.push({
         id: i + 1,
@@ -211,11 +214,16 @@ export function buildCourse(id: ModeId): BuiltCourse {
     }
   }
   const start = nodes[0];
+  const firstCp = checkpoints[0];
+  const headingDeg =
+    mode.kind === "checkpoints" && firstCp
+      ? vecToHeading({ x: firstCp.x - start.x, y: firstCp.y - start.y })
+      : start.headingDeg;
   return {
     mode,
     nodes,
     checkpoints,
-    start: { x: start.x, y: start.y, headingDeg: start.headingDeg },
+    start: { x: start.x, y: start.y, headingDeg },
     lengthM,
     closed: true,
   };

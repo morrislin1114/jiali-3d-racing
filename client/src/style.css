@@ -325,6 +325,14 @@ body.modal-open .touch, body.modal-open .steer-bar, body.modal-open .settings-po
   .touch .cluster:last-child { justify-content: space-between; width: 100%; }
 }
 
+@media (max-width: 640px) and (min-height: 501px) {
+  .settings-pop {
+    top: 204px;
+    right: 10px;
+    left: auto;
+  }
+}
+
 @media (max-height: 500px) {
   .minimap { width: 92px; height: 92px; }
   .speedo { top: 52px; right: 8px; bottom: auto; width: 118px; }

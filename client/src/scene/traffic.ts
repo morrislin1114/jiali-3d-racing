@@ -53,6 +53,15 @@ export function createTraffic(count = 32): {
       passed: false,
     });
   }
+  stepTraffic(cars, 0);
+  for (const car of cars) {
+    let guard = 0;
+    while (Math.hypot(car.x - start.x, car.y - start.y) < 28 && guard < 12) {
+      car.dist += 36;
+      stepTraffic([car], 0);
+      guard += 1;
+    }
+  }
   const sedanCount = Math.max(1, cars.filter((c) => c.kind === 0).length);
   const truckCount = Math.max(1, cars.filter((c) => c.kind === 1).length);
   const sedan = new THREE.InstancedMesh(

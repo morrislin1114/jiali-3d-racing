@@ -156,8 +156,7 @@ export function createVehicle(carId: CarId, ghost = false): VehicleRig {
         side: THREE.DoubleSide,
       }),
     );
-    cone.rotation.x = -Math.PI / 2;
-    cone.rotateX(THREE.MathUtils.degToRad(-8));
+    cone.rotation.x = Math.PI / 2 + 0.14;
     cone.position.set(x, 0.32, -7.4);
     group.add(cone);
     cones.push(cone);

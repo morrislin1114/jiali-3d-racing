@@ -64,6 +64,7 @@ async function assertHudClear(page, label) {
     ["legal-footer", page.getByTestId("legal-footer")],
     ["settings-toggle", page.getByTestId("settings-toggle")],
     ["mute-toggle", page.getByTestId("mute-toggle")],
+    ["reset-track", page.getByTestId("reset-track")],
   ];
   const boxes = [];
   for (const [name, loc] of ids) {
@@ -175,6 +176,19 @@ async function main() {
     if (!cpState || cpState.nextCheckpoint !== 1) {
       throw new Error(`14-checkpoint CP0 auto-cleared: ${JSON.stringify(cpState)}`);
     }
+    await cp.locator("#view").click({ position: { x: 640, y: 400 } });
+    await cp.keyboard.down("ArrowUp");
+    let advanced = false;
+    for (let i = 0; i < 90; i++) {
+      await cp.waitForTimeout(1000);
+      const now = await debugState(cp);
+      if (now?.nextCheckpoint >= 2) {
+        advanced = true;
+        break;
+      }
+    }
+    await cp.keyboard.up("ArrowUp");
+    if (!advanced) throw new Error("driving forward from 14-checkpoint spawn did not advance CP1");
     await cp.close();
 
     const mobile = await browser.newPage({
@@ -186,6 +200,11 @@ async function main() {
     await mobile.getByTestId("home").waitFor();
     await startFreeRoam(mobile);
     await assertHudClear(mobile, "portrait");
+    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-pop").waitFor({ state: "visible" });
+    await assertHudClear(mobile, "portrait-settings");
+    await mobile.getByTestId("settings-toggle").click();
+    await mobile.getByTestId("settings-pop").waitFor({ state: "hidden" });
     await mobile.setViewportSize({ width: 844, height: 390 });
     await mobile.waitForTimeout(400);
     await mobile.getByTestId("settings-toggle").click();

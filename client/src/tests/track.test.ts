@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCourse, MODES } from "../game/modes";
+import { headingToVec } from "../game/geo";
+import { createCar, emptyControls, stepCar } from "../game/physics";
 import { buildTrack, createLapState, updateLapState } from "../game/track";
 
 describe("Jiali courses on the real OSM network", () => {
@@ -28,6 +30,22 @@ describe("Jiali courses on the real OSM network", () => {
     const start = course.start;
     const first = course.checkpoints[0];
     expect(Math.hypot(first.x - start.x, first.y - start.y)).toBeGreaterThanOrEqual(45);
+    const fwd = headingToVec(start.headingDeg);
+    const toCp = { x: first.x - start.x, y: first.y - start.y };
+    expect(fwd.x * toCp.x + fwd.y * toCp.y).toBeGreaterThan(0);
+  });
+
+  it("advances the 14-checkpoint counter when driving straight from spawn", () => {
+    const track = buildTrack("checkpoints14");
+    let car = createCar(track);
+    let lap = createLapState();
+    const go = { ...emptyControls(), throttle: 1 };
+    for (let i = 0; i < 220; i++) {
+      car = stepCar(track, car, go, 0.05);
+      lap = updateLapState(track, lap, car);
+      if (lap.nextCheckpoint >= 2) break;
+    }
+    expect(lap.nextCheckpoint).toBeGreaterThanOrEqual(2);
   });
 
   it("requires checkpoints in order before finishing a circuit", () => {
