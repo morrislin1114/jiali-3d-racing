@@ -30,16 +30,16 @@ export class GameAudio {
     this.engineGain.gain.value = 0.0001;
     const filter = this.ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.value = 900;
+    filter.frequency.value = 980;
     this.engine.connect(filter);
     filter.connect(this.engineGain);
     this.engineGain.connect(this.master);
     this.engine.start();
   }
 
-  setEngine(speed: number, boosting: boolean, racing: boolean) {
+  setEngine(speed: number, boosting: boolean, racing: boolean, rpm = 0.3) {
     if (!this.engine || !this.engineGain || !this.ctx) return;
-    const hz = 68 + Math.min(180, Math.abs(speed) * 3.4) + (boosting ? 30 : 0);
+    const hz = 62 + rpm * 160 + Math.min(80, Math.abs(speed) * 1.6) + (boosting ? 36 : 0);
     this.engine.frequency.setTargetAtTime(hz, this.ctx.currentTime, 0.05);
     this.engineGain.gain.setTargetAtTime(racing ? 0.045 : 0.0001, this.ctx.currentTime, 0.08);
   }
@@ -63,7 +63,8 @@ export class GameAudio {
   }
 
   nitro() {
-    this.beep(420, 0.18, "sawtooth");
+    this.beep(180, 0.22, "sawtooth");
+    this.noise(0.16, 0.04);
   }
 
   countdown(n: number) {
@@ -73,6 +74,11 @@ export class GameAudio {
   lap() {
     this.beep(520, 0.16);
     this.beep(780, 0.2);
+  }
+
+  checkpoint() {
+    this.beep(640, 0.12, "triangle");
+    this.beep(880, 0.16, "triangle");
   }
 
   finish() {

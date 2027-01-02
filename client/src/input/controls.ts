@@ -4,21 +4,25 @@ export type SteerMode = "slide" | "buttons";
 
 export class InputController {
   autoAccel = false;
-  autoAlign = true;
   steerMode: SteerMode = "buttons";
   analogSteer = 0;
+  cameraQueued = false;
   private keys = new Set<string>();
-  private touch = { left: false, right: false, drift: false, nitro: false, brake: false };
+  private touch = { left: false, right: false, drift: false, nitro: false, brake: false, gas: false };
   private resetQueued = false;
   readonly isTouch: boolean;
 
   constructor() {
     this.isTouch = window.matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
-    this.autoAccel = this.isTouch;
+    this.autoAccel = false;
     this.steerMode = this.isTouch ? "slide" : "buttons";
     window.addEventListener("keydown", (e) => {
-      this.keys.add(e.key.toLowerCase());
-      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(e.key.toLowerCase()) || e.key === " ") {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      const k = e.key.toLowerCase();
+      this.keys.add(k);
+      if (k === "c") this.cameraQueued = true;
+      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " ", "shift"].includes(k) || e.key === " ") {
         e.preventDefault();
       }
     });
@@ -106,22 +110,25 @@ export class InputController {
     return false;
   }
 
+  consumeCamera(): boolean {
+    if (!this.cameraQueued) return false;
+    this.cameraQueued = false;
+    return true;
+  }
+
   read(): Controls {
     const c = emptyControls();
-    const up = this.keys.has("w") || this.keys.has("arrowup");
+    const up = this.keys.has("w") || this.keys.has("arrowup") || this.touch.gas;
     const down = this.keys.has("s") || this.keys.has("arrowdown") || this.touch.brake;
     const left = this.keys.has("a") || this.keys.has("arrowleft") || this.touch.left;
     const right = this.keys.has("d") || this.keys.has("arrowright") || this.touch.right;
     c.throttle = up || this.autoAccel ? 1 : 0;
     c.brake = down ? 1 : 0;
     const keySteer = (right ? 1 : 0) - (left ? 1 : 0);
-    if (this.steerMode === "slide" && Math.abs(this.analogSteer) > 0.02) {
-      c.steer = this.analogSteer;
-    } else {
-      c.steer = keySteer;
-    }
-    c.drift = this.keys.has("shift") || this.touch.drift;
-    c.nitro = this.keys.has(" ") || this.touch.nitro;
+    if (this.steerMode === "slide" && Math.abs(this.analogSteer) > 0.02) c.steer = this.analogSteer;
+    else c.steer = keySteer;
+    c.drift = this.keys.has(" ") || this.touch.drift;
+    c.nitro = this.keys.has("shift") || this.touch.nitro;
     return c;
   }
 }

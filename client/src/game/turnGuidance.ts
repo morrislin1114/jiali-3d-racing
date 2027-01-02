@@ -1,6 +1,6 @@
 import type { TrackRuntime } from "./track";
 
-export const RALLY_LOOKAHEAD_M = 60;
+export const RALLY_LOOKAHEAD_M = 120;
 export const RALLY_FADE_M = 18;
 export const CENTERLINE_COLORS = {
   straight: "#00e5ff",
@@ -66,6 +66,7 @@ function nodeAtS(track: TrackRuntime, s: number) {
 }
 
 export function headingDeltaAhead(track: TrackRuntime, s: number, windowM = 32): number {
+  if (track.nodes.length < 2) return 0;
   const a = nodeAtS(track, s);
   const b = nodeAtS(track, s + windowM);
   return signedHeadingDelta(a.headingDeg, b.headingDeg);
@@ -81,6 +82,7 @@ export function upcomingCurvature(track: TrackRuntime, s: number, lookAheadM = 3
 
 export function detectMajorCorners(track: TrackRuntime): MajorCorner[] {
   const nodes = track.nodes;
+  if (nodes.length < 4) return [];
   const flags: Array<{ turning: boolean; delta: number }> = nodes.map((n) => {
     const delta = headingDeltaAhead(track, n.s, 30);
     return { turning: Math.abs(delta) >= 26, delta };
@@ -146,6 +148,7 @@ export function computeRallyCallout(
   carS: number,
   corners: MajorCorner[] = detectMajorCorners(track),
 ): RallyCallout | null {
+  if (track.kind === "freeroam" || track.nodes.length < 2) return null;
   const length = track.lengthM || 1;
   const s = wrapTrackS(carS, length);
   let best: RallyCallout | null = null;
@@ -161,11 +164,8 @@ export function computeRallyCallout(
 
     const distanceM = inCorner || clearing ? 0 : Math.max(0, ahead);
     let opacity = 1;
-    if (clearing) {
-      opacity = Math.max(0, 1 - (s - corner.endS) / RALLY_FADE_M);
-    } else if (approaching) {
-      opacity = Math.min(1, 0.35 + (1 - ahead / RALLY_LOOKAHEAD_M) * 0.65);
-    }
+    if (clearing) opacity = Math.max(0, 1 - (s - corner.endS) / RALLY_FADE_M);
+    else if (approaching) opacity = Math.min(1, 0.35 + (1 - ahead / RALLY_LOOKAHEAD_M) * 0.65);
     if (opacity <= 0.04) continue;
 
     const icon: "↰" | "↱" = corner.direction === "left" ? "↰" : "↱";

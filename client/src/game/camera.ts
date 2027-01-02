@@ -1,125 +1,87 @@
-import { clamp, headingToVec, lerp, lerpAngleDeg, toLngLat, type LngLat } from "./geo";
-
-export const ZOOM_MIN = 16.0;
-export const ZOOM_MAX = 19.8;
+import { clamp, headingToVec, lerp, lerpAngleDeg } from "./geo";
+import type { CarState } from "./physics";
 
 export type CameraPresetId = "overhead" | "chase" | "street";
 
-export type CameraPreset = {
-  id: CameraPresetId;
-  label: string;
-  zoom: number;
-  pitch: number;
-  lookAheadM: number;
-};
-
-export const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
-  overhead: { id: "overhead", label: "鳥瞰", zoom: 16.6, pitch: 48, lookAheadM: 8 },
-  chase: { id: "chase", label: "標準追尾", zoom: 18.0, pitch: 66, lookAheadM: 18 },
-  street: { id: "street", label: "貼地街景追尾", zoom: 19.0, pitch: 72, lookAheadM: 20 },
-};
-
-export const DEFAULT_CAMERA_PRESET: CameraPresetId = "street";
-
 export type FollowCameraState = {
   presetId: CameraPresetId;
-  zoom: number;
-  pitch: number;
-  zoomOffset: number;
-  bearing: number;
-  lng: number;
-  lat: number;
-  nitroPull: number;
+  fov: number;
+  distance: number;
+  height: number;
+  lookAhead: number;
+  headingDeg: number;
+  x: number;
+  y: number;
 };
 
-export function clampZoom(zoom: number): number {
-  return clamp(zoom, ZOOM_MIN, ZOOM_MAX);
-}
+export const CAMERA_PRESETS: Record<CameraPresetId, { label: string; distance: number; height: number; lookAhead: number }> = {
+  overhead: { label: "鳥瞰", distance: 28, height: 26, lookAhead: 6 },
+  chase: { label: "標準追尾", distance: 11.5, height: 5.2, lookAhead: 10 },
+  street: { label: "貼地街景", distance: 8.2, height: 3.1, lookAhead: 12 },
+};
 
-export function dampFactor(dt: number, lambda: number): number {
-  return 1 - Math.exp(-lambda * Math.max(0, dt));
-}
+export const DEFAULT_CAMERA_PRESET: CameraPresetId = "chase";
+export const FOV_BASE = 60;
+export const FOV_NITRO = 74;
 
-export function dampAngleDeg(current: number, target: number, dt: number, lambda: number): number {
-  return lerpAngleDeg(current, target, dampFactor(dt, lambda));
-}
-
-export function lookAheadPoint(
-  car: { x: number; y: number; headingDeg: number },
-  lookAheadM: number,
-): { x: number; y: number } {
-  const fwd = headingToVec(car.headingDeg);
-  return { x: car.x + fwd.x * lookAheadM, y: car.y + fwd.y * lookAheadM };
-}
-
-export function createFollowCamera(
-  car: { x: number; y: number; headingDeg: number },
-  origin: LngLat,
-  presetId: CameraPresetId = DEFAULT_CAMERA_PRESET,
-): FollowCameraState {
-  const preset = CAMERA_PRESETS[presetId];
-  const ll = toLngLat(origin, lookAheadPoint(car, preset.lookAheadM));
+export function createFollowCamera(car: CarState, preset: CameraPresetId = DEFAULT_CAMERA_PRESET): FollowCameraState {
+  const p = CAMERA_PRESETS[preset];
   return {
-    presetId,
-    zoom: preset.zoom,
-    pitch: preset.pitch,
-    zoomOffset: 0,
-    bearing: car.headingDeg,
-    lng: ll.lng,
-    lat: ll.lat,
-    nitroPull: 0,
+    presetId: preset,
+    fov: FOV_BASE,
+    distance: p.distance,
+    height: p.height,
+    lookAhead: p.lookAhead,
+    headingDeg: car.headingDeg,
+    x: car.x,
+    y: car.y,
   };
 }
 
-export function applyCameraPreset(state: FollowCameraState, presetId: CameraPresetId): FollowCameraState {
-  const preset = CAMERA_PRESETS[presetId];
-  const zoom = clampZoom(preset.zoom + state.zoomOffset);
+export function cycleCamera(preset: CameraPresetId): CameraPresetId {
+  if (preset === "chase") return "street";
+  if (preset === "street") return "overhead";
+  return "chase";
+}
+
+export function stepFollowCamera(cam: FollowCameraState, car: CarState, dt: number, nitro: boolean): FollowCameraState {
+  const p = CAMERA_PRESETS[cam.presetId];
+  const compact = typeof window !== "undefined" && window.innerHeight < 500;
+  const k = 1 - Math.exp(-6.2 * dt);
+  const headingDeg = lerpAngleDeg(cam.headingDeg, car.headingDeg, k);
+  const fovTarget = nitro ? FOV_NITRO : FOV_BASE;
   return {
-    ...state,
-    presetId,
-    zoom,
-    zoomOffset: zoom - preset.zoom,
-    pitch: preset.pitch,
+    ...cam,
+    headingDeg,
+    x: lerp(cam.x, car.x, k),
+    y: lerp(cam.y, car.y, k),
+    distance: lerp(cam.distance, compact ? p.distance + 2.4 : p.distance, k),
+    height: lerp(cam.height, compact ? p.height + 1.6 : p.height, k),
+    lookAhead: compact ? p.lookAhead + 4 : p.lookAhead,
+    fov: lerp(cam.fov, fovTarget, 1 - Math.exp(-5 * dt)),
   };
 }
 
-export function nudgeCameraZoom(state: FollowCameraState, delta: number): FollowCameraState {
-  const preset = CAMERA_PRESETS[state.presetId];
-  const zoom = clampZoom(state.zoom + delta);
+export function cameraWorldPose(cam: FollowCameraState): {
+  x: number;
+  y: number;
+  z: number;
+  lookX: number;
+  lookY: number;
+  lookZ: number;
+} {
+  const back = headingToVec(cam.headingDeg + 180);
+  const fwd = headingToVec(cam.headingDeg);
   return {
-    ...state,
-    zoom,
-    zoomOffset: zoom - preset.zoom,
+    x: cam.x + back.x * cam.distance,
+    y: cam.height,
+    z: -(cam.y + back.y * cam.distance),
+    lookX: cam.x + fwd.x * cam.lookAhead,
+    lookY: 1.2,
+    lookZ: -(cam.y + fwd.y * cam.lookAhead),
   };
 }
 
-export function setCameraZoom(state: FollowCameraState, zoom: number): FollowCameraState {
-  return nudgeCameraZoom(state, zoom - state.zoom);
-}
-
-export function effectiveCameraZoom(state: FollowCameraState): number {
-  return clampZoom(state.zoom + state.nitroPull);
-}
-
-export function stepFollowCamera(
-  state: FollowCameraState,
-  car: { x: number; y: number; headingDeg: number; boosting?: boolean },
-  origin: LngLat,
-  dt: number,
-): FollowCameraState {
-  const preset = CAMERA_PRESETS[state.presetId];
-  const target = toLngLat(origin, lookAheadPoint(car, preset.lookAheadM));
-  const posT = dampFactor(dt, 7.2);
-  const pitchT = dampFactor(dt, 5.4);
-  const pullTarget = car.boosting ? -0.32 : 0;
-  const pullT = dampFactor(dt, 4.6);
-  return {
-    ...state,
-    bearing: dampAngleDeg(state.bearing, car.headingDeg, dt, 5.8),
-    lng: lerp(state.lng, target.lng, posT),
-    lat: lerp(state.lat, target.lat, posT),
-    pitch: lerp(state.pitch, preset.pitch, pitchT),
-    zoom: clampZoom(state.zoom),
-    nitroPull: lerp(state.nitroPull, pullTarget, pullT),
-  };
+export function clampFov(fov: number): number {
+  return clamp(fov, 50, 80);
 }
